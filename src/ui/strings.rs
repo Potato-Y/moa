@@ -64,6 +64,7 @@ strings! {
     check_updates "새 버전 자동 확인" "Check for new versions";
 
     reset "기본값으로" "Reset";
+    reset_page "기본값으로 되돌리기" "Restore defaults";
     unset "없음" "None";
     press_keys "키를 누르세요" "Press keys";
     recording_help "Esc 취소, Backspace 해제" "Esc cancels, Backspace turns it off";
@@ -84,6 +85,7 @@ strings! {
     ask_close_detail "실행 중인 프로그램이 종료됩니다." "Programs still running in it will end.";
 
     theme_applied "‘{}’ 테마를 적용했습니다." "Applied the theme “{}”.";
+    page_reset "‘{}’ 설정을 기본값으로 바꿨습니다." "Restored the defaults for “{}”.";
     undo "되돌리기" "Undo";
     exited "프로그램이 코드 {}(으)로 끝났습니다. Enter로 다시 시작할 수 있습니다." "The program ended with code {}. Press Enter to restart it.";
     restart "다시 시작" "Restart";

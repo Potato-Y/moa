@@ -4,7 +4,7 @@
 use super::{
     Id, Page, RectF, Response, SizeF, UiAction, UiModel,
     draw::{Canvas, Icon, Text, Type},
-    fields::{Control, Field, LOOK, TERMINAL},
+    fields::{Control, Field, LOOK, TERMINAL, with_page},
     search::Search,
     strings::{Strings, strings},
     widgets::{BLEED, BUTTON, Item, Kind, ROW, ShortcutParts, TALL_ROW, remove_button, stacked},
@@ -389,14 +389,8 @@ impl Panel {
                 title.height,
             );
         }
-        let page_name = |page: Page| match page {
-            Page::Theme => strings.theme,
-            Page::Look => strings.look,
-            Page::Terminal => strings.terminal,
-            Page::Shortcuts => strings.shortcuts,
-        };
         let name = match self.view {
-            View::Page(page) => page_name(page),
+            View::Page(page) => page.label(strings),
             View::Fonts => strings.font,
             View::Shells => strings.shell,
         };
@@ -424,7 +418,7 @@ impl Panel {
         if let View::Page(page) = self.view {
             let rect = RectF::new(header.x, header.y, header.width, BUTTON);
             let kind = Kind::Segments {
-                options: PAGES.map(page_name).into(),
+                options: PAGES.map(|page| page.label(strings)).into(),
                 chosen: page as usize,
             };
             header.push(Id::Pages, rect, kind);
@@ -432,9 +426,7 @@ impl Panel {
         }
 
         let mut footer = column(0.0);
-        if self.view == View::Page(Page::Theme) {
-            footer.import(text, strings);
-        }
+        self.finish(&mut footer, text, model, strings);
         let below = if footer.y > 0.0 {
             footer.y + 2.0 * 12.0
         } else {
@@ -458,7 +450,7 @@ impl Panel {
         self.fill(&mut content, text, model, strings, hover);
         if below > 0.0 && !pinned {
             content.y += 8.0;
-            content.import(text, strings);
+            self.finish(&mut content, text, model, strings);
         }
         Layout {
             frame,
@@ -467,6 +459,20 @@ impl Panel {
             header: header.items,
             content: content.items,
             footer: footer.items,
+        }
+    }
+
+    /// The buttons for the whole page, which stay in place when there is room.
+    fn finish(&self, column: &mut Column, text: &Text, model: &UiModel, strings: &'static Strings) {
+        match self.view {
+            View::Page(Page::Theme) => column.import(text, strings),
+            View::Page(page) => {
+                let button = column.row(BUTTON).inset(BLEED, 0.0);
+                let restored = with_page(page, model.settings, &Settings::default());
+                let id = (restored != *model.settings).then_some(Id::ResetPage);
+                column.push(id, button, Kind::Button(strings.reset_page));
+            }
+            View::Fonts | View::Shells => {}
         }
     }
 
@@ -680,6 +686,10 @@ impl Panel {
                 out.actions.push(UiAction::RemoveTheme(name));
             }
             Id::Import => out.actions.push(UiAction::ImportThemes),
+            Id::ResetPage => {
+                self.taken = None;
+                out.actions.push(UiAction::ResetPage(self.page()));
+            }
             Id::Site => out.actions.push(UiAction::OpenThemeSite),
             Id::Field(Field::Font) => self.go(View::Fonts, out),
             Id::Field(Field::Shell) => self.go(View::Shells, out),

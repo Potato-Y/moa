@@ -11,9 +11,10 @@ use crate::{
     settings::{self, Bell, Settings},
     theme::{self, ThemeStore},
     ui::{
-        Banner, BannerAction, BannerKind, DropHint, PointerShape, Response, ShellEntry, SizeF,
-        TabInfo, ThemeEntry, Ui, UiAction, UiModel, WindowState,
+        Banner, BannerAction, BannerKind, DropHint, Page, PointerShape, Response, ShellEntry,
+        SizeF, TabInfo, ThemeEntry, Ui, UiAction, UiModel, WindowState,
         strings::{Strings, strings},
+        with_page,
     },
 };
 use std::{
@@ -160,8 +161,8 @@ pub struct State {
     store: ThemeStore,
     fonts: Option<Receiver<Vec<String>>>,
     newer: Option<Receiver<Option<String>>>,
-    /// The theme from before an import, for undo.
-    replaced_theme: Option<String>,
+    /// The settings from before an import or a reset, which changed what is on this page.
+    undo: Option<(Page, Settings)>,
     next_tab: u64,
 
     graphics: Option<Graphics>,
@@ -231,7 +232,7 @@ impl State {
             wake,
             fonts: None,
             newer: None,
-            replaced_theme: None,
+            undo: None,
             next_tab: 0,
             graphics: Some(graphics),
             size: client_size(window),
@@ -664,18 +665,18 @@ impl State {
         }
         self.list_themes();
         if let Some(name) = imported {
-            let old = self.scene.settings.theme.clone();
+            let old = self.scene.settings.clone();
             // An imported file can replace the theme in use, whose name then stays the same.
             if let Some(theme) = self.store.get(&name) {
                 self.draw_with(theme);
             }
-            let undo = (old != name).then(|| (strings.undo.into(), BannerAction::UndoTheme));
+            let undo = (old.theme != name).then(|| (strings.undo.into(), BannerAction::Undo));
             self.ui.show_banner(Banner {
                 text: strings.theme_applied.replace("{}", &name),
                 buttons: undo.into_iter().collect(),
                 kind: BannerKind::Info,
             });
-            self.replaced_theme = Some(old);
+            self.undo = Some((Page::Theme, old));
             self.change(Settings {
                 theme: name,
                 ..self.scene.settings.clone()
@@ -697,6 +698,18 @@ impl State {
             });
         }
         self.list_themes();
+    }
+
+    fn reset(&mut self, page: Page) {
+        let strings = self.scene.strings();
+        let old = self.scene.settings.clone();
+        self.change(with_page(page, &old, &Settings::default()));
+        self.undo = Some((page, old));
+        self.ui.show_banner(Banner {
+            text: strings.page_reset.replace("{}", page.label(strings)),
+            buttons: vec![(strings.undo.into(), BannerAction::Undo)],
+            kind: BannerKind::Info,
+        });
     }
 
     fn preview(&mut self, name: &str) {
@@ -769,6 +782,7 @@ impl State {
             UiAction::EndPreview => self.end_preview(),
             UiAction::ImportThemes => self.effects.push_back(Effect::ImportThemes),
             UiAction::RemoveTheme(name) => self.remove_theme(&name),
+            UiAction::ResetPage(page) => self.reset(page),
             UiAction::OpenThemeSite => self.effects.push_back(Effect::OpenThemeSite),
             UiAction::PickStartFolder => self.effects.push_back(Effect::PickStartFolder),
             UiAction::ScrollTo(offset) => {
@@ -780,12 +794,9 @@ impl State {
             UiAction::Banner(BannerAction::RestartShell) => self.restart_tab(),
             UiAction::Banner(BannerAction::Update) => self.effects.push_back(Effect::Update),
             UiAction::Banner(BannerAction::Dismiss) => {}
-            UiAction::Banner(BannerAction::UndoTheme) => {
-                if let Some(theme) = self.replaced_theme.take() {
-                    self.change(Settings {
-                        theme,
-                        ..self.scene.settings.clone()
-                    });
+            UiAction::Banner(BannerAction::Undo) => {
+                if let Some((page, old)) = self.undo.take() {
+                    self.change(with_page(page, &self.scene.settings, &old));
                 }
             }
         }

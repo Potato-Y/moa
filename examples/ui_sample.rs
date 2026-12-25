@@ -147,7 +147,7 @@ fn main() -> Result<()> {
         .into(),
         buttons: vec![(
             if korean { "되돌리기" } else { "Undo" }.into(),
-            BannerAction::UndoTheme,
+            BannerAction::Undo,
         )],
         kind: BannerKind::Info,
     };
@@ -225,6 +225,11 @@ fn main() -> Result<()> {
         stage.open(Page::Theme);
         stage.press(VK_DOWN);
         stage.ui.switch_keys();
+    })?;
+    shoot("panel-reset", (960.0, 640.0), 96.0, Light, &|stage| {
+        stage.app.settings.opacity = 0.9;
+        stage.open(Page::Look);
+        stage.hover(780.0, 595.0);
     })?;
     shoot("recording", (960.0, 640.0), 96.0, Dark, &|stage| {
         stage.open(Page::Shortcuts);

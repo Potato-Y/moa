@@ -231,7 +231,7 @@ fn the_look_page_works_without_a_pointer() {
         ..Default::default()
     };
     assert_eq!(app.state.settings, expected);
-    app.keys(&[VK_TAB, VK_TAB, VK_TAB]); // close button, pages, font
+    app.keys(&[VK_TAB, VK_TAB, VK_TAB, VK_TAB]); // defaults, close button, pages, font
     app.keys(&[VK_RETURN, VK_HOME, VK_RETURN]);
     assert_eq!(app.state.settings.font_family, "");
 }
@@ -511,6 +511,82 @@ fn leaving_for_the_terminal_ends_a_recording() {
     assert_eq!(app.state.settings, Settings::default());
 }
 
+fn all_changed() -> Settings {
+    let mut keys = Settings::default().keys;
+    keys.set(Action::NewTab, Chord::parse("ctrl+alt+j"));
+    Settings {
+        theme: "moa Light".into(),
+        font_family: "Consolas".into(),
+        font_size: 20.0,
+        line_height: 1.5,
+        padding: 3,
+        opacity: 0.5,
+        cursor: CursorShape::Bar,
+        cursor_blink: false,
+        shell: Some("cmd.exe".into()),
+        start_dir: Some(PathBuf::from("C:/work")),
+        scrollback_lines: 5000,
+        bell: Bell::Sound,
+        copy_on_select: true,
+        right_click: RightClick::Paste,
+        confirm_multiline_paste: false,
+        restore_window: false,
+        confirm_close: false,
+        check_updates: false,
+        window: None,
+        keys,
+    }
+}
+
+#[test]
+fn the_pages_together_hold_every_setting() {
+    let default = Settings::default();
+    let mut settings = all_changed();
+    for page in PAGES {
+        let next = with_page(page, &settings, &default);
+        assert_ne!(next, settings, "{page:?}");
+        settings = next;
+    }
+    assert_eq!(settings, default);
+    // And no setting is on two pages.
+    for page in PAGES {
+        let reset = with_page(page, &all_changed(), &default);
+        assert_eq!(with_page(page, &reset, &all_changed()), all_changed());
+    }
+}
+
+#[test]
+fn a_page_goes_back_to_its_defaults() {
+    for page in [Page::Look, Page::Terminal, Page::Shortcuts] {
+        let button = |app: &App| {
+            let layout = app.ui.panel_layout(&app.state.model()).unwrap();
+            layout.item(Id::ResetPage).map(|item| item.rect.center())
+        };
+        // Nothing to go back from.
+        let mut app = App::open(page);
+        app.state.settings.theme = "moa Light".into();
+        assert_eq!(button(&app), None, "{page:?}");
+
+        app.state.settings = all_changed();
+        app.click(button(&app).unwrap());
+        assert_eq!(app.actions, [UiAction::ResetPage(page)]);
+
+        let mut app = App::open(page);
+        app.state.settings = all_changed();
+        // The last stop, before the close button.
+        app.keys(&[VK_HOME]);
+        app.actions.clear();
+        while app.actions.is_empty() {
+            app.keys(&[VK_TAB]);
+            let layout = app.ui.panel_layout(&app.state.model()).unwrap();
+            if app.ui.panel.focus_rect(&layout).unwrap().0 == Id::ResetPage {
+                app.keys(&[VK_RETURN]);
+            }
+        }
+        assert_eq!(app.actions, [UiAction::ResetPage(page)]);
+    }
+}
+
 #[test]
 fn tab_goes_around_inside_the_panel() {
     for page in PAGES {
@@ -691,7 +767,7 @@ fn a_banner_leaves_after_six_seconds_unless_the_pointer_is_on_it() {
     let mut app = App::new();
     let banner = Banner {
         text: "Theme applied".into(),
-        buttons: vec![("Undo".into(), BannerAction::UndoTheme)],
+        buttons: vec![("Undo".into(), BannerAction::Undo)],
         kind: BannerKind::Info,
     };
     let start = Instant::now();
@@ -717,7 +793,7 @@ fn a_banner_leaves_after_six_seconds_unless_the_pointer_is_on_it() {
     app.ui.show_banner(banner);
     let layout = app.ui.banner_layout(&app.state.model()).unwrap();
     app.click(layout.buttons[0].center());
-    let undo = UiAction::Banner(BannerAction::UndoTheme);
+    let undo = UiAction::Banner(BannerAction::Undo);
     assert_eq!(app.actions, [undo]);
 }
 

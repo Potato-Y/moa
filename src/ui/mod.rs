@@ -24,12 +24,13 @@ use crate::{
 use colors::Colors;
 use draw::{Canvas, Text};
 use fields::Field;
+pub(crate) use fields::with_page;
 use motion::Motion;
 use overlay::{BannerLayout, Tip, paint_drop_hint, paint_thumb, thumb, thumb_share};
 pub(crate) use panel::chord_text;
 use panel::{Layout, Panel};
 use std::time::{Duration, Instant};
-use strings::strings;
+use strings::{Strings, strings};
 use titlebar::{Growing, TitleBar};
 use windows::Win32::Graphics::Direct2D::ID2D1DeviceContext;
 use windows::core::Result;
@@ -175,9 +176,20 @@ pub enum Page {
     Shortcuts,
 }
 
+impl Page {
+    pub(crate) fn label(self, strings: &Strings) -> &'static str {
+        match self {
+            Self::Theme => strings.theme,
+            Self::Look => strings.look,
+            Self::Terminal => strings.terminal,
+            Self::Shortcuts => strings.shortcuts,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BannerAction {
-    UndoTheme,
+    Undo,
     RestartShell,
     Update,
     /// Only takes the banner away.
@@ -224,6 +236,8 @@ pub enum UiAction {
     EndPreview,
     ImportThemes,
     RemoveTheme(String),
+    /// Everything on this page goes back to its default.
+    ResetPage(Page),
     OpenThemeSite,
     PickStartFolder,
     /// The first row to show, as in `Scrollbar::offset`.
@@ -290,6 +304,7 @@ enum Id {
     NoTheme,
     Import,
     Site,
+    ResetPage,
     Field(Field),
     ClearFolder,
     Choice(usize),

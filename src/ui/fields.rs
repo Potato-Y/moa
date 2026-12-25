@@ -1,7 +1,7 @@
 //! The settings on the Look and Terminal pages. Each has a control, and every control holds a
 //! whole number, so the pointer and the keyboard change all of them the same way.
 
-use super::{UiModel, strings::Strings};
+use super::{Page, UiModel, strings::Strings};
 use crate::{
     model::CursorShape,
     settings::{
@@ -254,6 +254,42 @@ impl Field {
             Self::CheckUpdates => settings.check_updates = value != 0,
             // Set from a list or a dialog.
             Self::Font | Self::Shell | Self::StartFolder => {}
+        }
+    }
+}
+
+/// The settings, with everything on `page` as it is in `from`.
+pub fn with_page(page: Page, settings: &Settings, from: &Settings) -> Settings {
+    let mut new = settings.clone();
+    match page {
+        Page::Theme => new.theme.clone_from(&from.theme),
+        Page::Look => copy(&LOOK, from, &mut new),
+        Page::Terminal => copy(&TERMINAL, from, &mut new),
+        Page::Shortcuts => new.keys = from.keys.clone(),
+    }
+    new
+}
+
+fn copy(fields: &[Option<Field>], from: &Settings, to: &mut Settings) {
+    for field in fields.iter().flatten() {
+        match field {
+            Field::Font => to.font_family.clone_from(&from.font_family),
+            Field::FontSize => to.font_size = from.font_size,
+            Field::LineHeight => to.line_height = from.line_height,
+            Field::Padding => to.padding = from.padding,
+            Field::Opacity => to.opacity = from.opacity,
+            Field::Cursor => to.cursor = from.cursor,
+            Field::CursorBlink => to.cursor_blink = from.cursor_blink,
+            Field::Shell => to.shell.clone_from(&from.shell),
+            Field::StartFolder => to.start_dir.clone_from(&from.start_dir),
+            Field::Scrollback => to.scrollback_lines = from.scrollback_lines,
+            Field::Bell => to.bell = from.bell,
+            Field::CopyOnSelect => to.copy_on_select = from.copy_on_select,
+            Field::RightClick => to.right_click = from.right_click,
+            Field::ConfirmPaste => to.confirm_multiline_paste = from.confirm_multiline_paste,
+            Field::RestoreWindow => to.restore_window = from.restore_window,
+            Field::ConfirmClose => to.confirm_close = from.confirm_close,
+            Field::CheckUpdates => to.check_updates = from.check_updates,
         }
     }
 }

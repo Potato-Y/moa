@@ -78,6 +78,7 @@ pub enum Kind {
         note: String,
         parts: ShortcutParts,
     },
+    /// Without an id there is nothing to do for it now.
     Button(&'static str),
     Linked {
         text: String,
@@ -237,14 +238,16 @@ impl Item {
                 };
                 canvas.write(chord, Type::Small, parts.chip, Align::Center, ink)?;
             }
-            (Kind::Button(label), Some(id)) => {
-                let hover = canvas.hovered(id, 0);
+            (Kind::Button(label), id) => {
+                let hover = id.map_or(0.0, |id| canvas.hovered(id, 0));
                 let fill = colors.control.mix(colors.control_hover, hover);
-                canvas.fill(self.rect, 8.0, fill);
-                if colors.outlined {
-                    canvas.outline(self.rect, 8.0, colors.hairline, 1.0);
-                }
-                canvas.write(label, Type::Body, self.rect, Align::Center, colors.text)?;
+                canvas.faded(id.map_or(0.5, |_| 1.0), |canvas| {
+                    canvas.fill(self.rect, 8.0, fill);
+                    if colors.outlined {
+                        canvas.outline(self.rect, 8.0, colors.hairline, 1.0);
+                    }
+                    canvas.write(label, Type::Body, self.rect, Align::Center, colors.text)
+                })?;
             }
             (Kind::Linked { text, link }, _) => {
                 canvas.write_linked(text, link.clone(), Type::Small, self.rect, colors.quiet)?;
