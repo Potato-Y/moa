@@ -29,7 +29,8 @@ use dialogs::MenuItem;
 use state::{Effect, State};
 use std::{
     cell::{Cell, RefCell},
-    env, io,
+    collections::VecDeque,
+    env, io, iter,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     path::{Path, PathBuf},
     process::Command,
@@ -52,8 +53,9 @@ use windows::{
             WindowsAndMessaging::{
                 DestroyWindow, DispatchMessageW, FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO,
                 FlashWindowEx, IDCANCEL, IDOK, MB_OK, MESSAGEBOX_RESULT, MSG, MWMO_INPUTAVAILABLE,
-                MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW, QS_ALLINPUT, SHOW_WINDOW_CMD,
-                SW_SHOWNORMAL, TranslateMessage, WINDOWPLACEMENT, WM_QUIT,
+                MsgWaitForMultipleObjectsEx, PEEK_MESSAGE_REMOVE_TYPE, PM_QS_POSTMESSAGE,
+                PM_REMOVE, PeekMessageW, QS_ALLINPUT, SHOW_WINDOW_CMD, SW_SHOWNORMAL,
+                TranslateMessage, WINDOWPLACEMENT, WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN,
             },
         },
     },
@@ -67,6 +69,8 @@ pub struct App {
     window: HWND,
     wake: Arc<OwnedHandle>,
     state: RefCell<State>,
+    /// Posted messages that were taken from the queue before their turn.
+    later: RefCell<VecDeque<MSG>>,
     config_dir: PathBuf,
     /// Where to go back to from full screen.
     before_full_screen: Cell<Option<WINDOWPLACEMENT>>,
@@ -113,6 +117,7 @@ impl App {
             window,
             wake,
             state: RefCell::new(state),
+            later: RefCell::default(),
             config_dir,
             before_full_screen: Cell::new(None),
             input_method_off: Cell::new(false),
@@ -142,10 +147,15 @@ impl App {
     /// Handles everything there is to do, then sleeps until there is more or `limit` is over.
     /// False once the window is gone.
     pub fn step(&self, limit: Option<Duration>) -> bool {
-        let mut message = MSG::default();
-        while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+        while let Some(message) = self.next_message() {
             if message.message == WM_QUIT {
                 return false;
+            }
+            if message.message == WM_KEYDOWN || message.message == WM_SYSKEYDOWN {
+                // The character of a key lines up behind everything posted before it. With that out
+                // of the way, the key finds its own character and nobody else's.
+                let posted = || peek(PM_REMOVE | PM_QS_POSTMESSAGE);
+                self.later.borrow_mut().extend(iter::from_fn(posted));
             }
             unsafe {
                 let _ = TranslateMessage(&message);
@@ -162,6 +172,11 @@ impl App {
             };
         }
         true
+    }
+
+    fn next_message(&self) -> Option<MSG> {
+        let later = self.later.borrow_mut().pop_front();
+        later.or_else(|| peek(PM_REMOVE))
     }
 
     /// One round of output, clock, and at most one frame. Returns how long to sleep after it.
@@ -302,16 +317,16 @@ impl App {
     }
 
     fn close_tab(&self, id: u64, ask: bool) {
-        let (busy, last) = {
+        let last = || self.state.borrow().tabs.len() == 1;
+        let busy = {
             let mut state = self.state.borrow_mut();
-            let last = state.tabs.len() == 1;
             let asks = ask && state.scene.settings.confirm_close;
             let Some(tab) = state.tab(id) else { return };
-            (asks && tab.session.has_running_program(), last)
+            asks && tab.session.has_running_program()
         };
         if busy {
             let strings = self.state.borrow().scene.strings();
-            let question = if last {
+            let question = if last() {
                 strings.ask_close_window
             } else {
                 strings.ask_close_tab
@@ -320,8 +335,14 @@ impl App {
                 return;
             }
         }
-        self.finish_composition();
-        if last {
+        // Any tab may have ended while the question was open.
+        if self.state.borrow_mut().tab(id).is_none() {
+            return;
+        }
+        if self.state.borrow().is_active(id) {
+            self.finish_composition();
+        }
+        if last() {
             let _ = unsafe { DestroyWindow(self.window) };
         } else {
             self.state.borrow_mut().remove_tab(id);
@@ -476,6 +497,12 @@ impl App {
     }
 }
 
+fn peek(options: PEEK_MESSAGE_REMOVE_TYPE) -> Option<MSG> {
+    let mut message = MSG::default();
+    let found = unsafe { PeekMessageW(&mut message, None, 0, 0, options) };
+    found.as_bool().then_some(message)
+}
+
 /// The beginning of a text, for a dialog.
 fn preview(text: &str) -> String {
     const LINES: usize = 6;
@@ -500,7 +527,7 @@ fn preview(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use std::{fs, thread};
     use windows::{
         Win32::{
             Foundation::{GENERIC_ALL, LPARAM, POINT, RECT, WPARAM},
@@ -512,12 +539,16 @@ mod tests {
     };
 
     fn open(name: &str) -> (Rc<App>, PathBuf) {
+        open_with(name, "cmd.exe /k prompt $G")
+    }
+
+    fn open_with(name: &str, command: &str) -> (Rc<App>, PathBuf) {
         let folder = env::temp_dir().join(format!("moa-{name}-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let args = Args {
             config_dir: Some(folder.clone()),
             dir: None,
-            command: Some("cmd.exe /k prompt $G".into()),
+            command: Some(command.into()),
         };
         (App::open(args, SW_SHOWNOACTIVATE).unwrap(), folder)
     }
@@ -595,14 +626,68 @@ mod tests {
         close(&app, folder);
     }
 
+    /// Makes this thread work where nobody else does, for windows that take the focus.
+    fn leave_the_desktop() -> HDESK {
+        unsafe {
+            let name = w!("moa-test");
+            let access = GENERIC_ALL.0;
+            let desktop =
+                CreateDesktopW(name, None, None, Default::default(), access, None).unwrap();
+            SetThreadDesktop(desktop).unwrap();
+            desktop
+        }
+    }
+
+    #[test]
+    fn the_window_closes_with_its_last_tab() {
+        let desktop = leave_the_desktop().0 as usize;
+        let (app, folder) = open_with("last", "cmd.exe /k ping -n 60 127.0.0.1 >nul");
+        step_until(&app, "a running program", || {
+            app.state.borrow().tabs[0].session.has_running_program()
+        });
+        let id = app.state.borrow().tabs[0].id;
+        // Its end is only noticed once the question is open.
+        app.state
+            .borrow_mut()
+            .new_tab(Some("cmd.exe /c exit".into()));
+        let answer = thread::spawn(move || unsafe {
+            SetThreadDesktop(HDESK(desktop as _)).unwrap();
+            let started = Instant::now();
+            let question = loop {
+                if let Ok(window) = FindWindowW(w!("#32770"), w!("moa")) {
+                    break window;
+                }
+                assert!(started.elapsed() < Duration::from_secs(20));
+                thread::sleep(Duration::from_millis(50));
+            };
+            thread::sleep(Duration::from_secs(2));
+            let accept = WPARAM(IDOK.0 as usize);
+            PostMessageW(Some(question), WM_COMMAND, accept, LPARAM(0)).unwrap();
+        });
+        app.close_tab(id, true);
+        answer.join().unwrap();
+        assert!(!unsafe { IsWindow(Some(app.window())) }.as_bool());
+        while app.step(None) {}
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_minimized_window_is_remembered_as_maximized() {
+        leave_the_desktop();
+        let (app, folder) = open("minimized");
+        for mode in [SW_MAXIMIZE, SW_MINIMIZE] {
+            let _ = unsafe { ShowWindow(app.window(), mode) };
+        }
+        unsafe { DestroyWindow(app.window()) }.unwrap();
+        while app.step(None) {}
+        assert!(Settings::load(&folder).window.unwrap().maximized);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
     #[test]
     fn every_size_uses_the_whole_window() {
-        // Maximizing activates a window, so this happens where nobody works.
-        let desktop = unsafe {
-            let name = w!("moa-test");
-            CreateDesktopW(name, None, None, Default::default(), GENERIC_ALL.0, None).unwrap()
-        };
-        unsafe { SetThreadDesktop(desktop) }.unwrap();
+        // Maximizing activates a window.
+        leave_the_desktop();
         let (app, folder) = open("sizes");
         let screen = unsafe {
             let monitor = MonitorFromWindow(app.window(), MONITOR_DEFAULTTOPRIMARY);

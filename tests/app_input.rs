@@ -147,6 +147,14 @@ impl Running {
         }
     }
 
+    /// Text the way other programs post it.
+    fn post(&self, text: &str) {
+        for unit in text.encode_utf16() {
+            let unit = WPARAM(unit.into());
+            unsafe { PostMessageW(Some(self.window()), WM_CHAR, unit, LPARAM(1)) }.unwrap();
+        }
+    }
+
     /// The middle of a cell, as the pointer messages carry it.
     fn cell(&self, col: u32, row: u32) -> isize {
         let ((left, top), (width, height)) = self.app.grid();
@@ -434,20 +442,39 @@ fn the_panel_gets_keys_and_hangul_comes_back() {
 #[test]
 fn injected_text_keeps_its_order() {
     let running = Running::start("");
-    for unit in "가🙂b".encode_utf16() {
-        unsafe {
-            PostMessageW(
-                Some(running.window()),
-                WM_CHAR,
-                WPARAM(unit.into()),
-                LPARAM(1),
-            )
-            .unwrap();
-        }
-    }
+    running.post("가🙂b");
     running.key(VK_RETURN);
     running.key(VK_X);
     running.expect("one", "가🙂b\rx");
+}
+
+#[test]
+fn text_and_enters_from_another_program_keep_their_order() {
+    let running = Running::start("");
+    for line in ["가", "나다", "라"] {
+        running.post(line);
+        running.key(VK_RETURN);
+    }
+    running.expect("one", "가\r나다\r라\r");
+}
+
+#[test]
+fn a_tab_that_ends_leaves_a_syllable_in_another_alone() {
+    let running = Running::start("");
+    if !running.hangul() {
+        return;
+    }
+    running.app.run(Action::NewTab);
+    running.until_text("ready");
+    running.key(VK_ESCAPE);
+    running.key(VK_Q);
+    // Handles both keys, but not yet the end they cause.
+    running.app.step(Some(Duration::ZERO));
+    running.app.run(Action::PreviousTab);
+    running.compose("하");
+    running.run_for(Duration::from_millis(1500));
+    assert_eq!(running.composition().unwrap().0, "하");
+    assert_eq!(running.received("one"), "");
 }
 
 #[test]

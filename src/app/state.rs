@@ -258,6 +258,10 @@ impl State {
         self.tabs.get(self.scene.active).map(|tab| tab.id)
     }
 
+    pub fn is_active(&self, id: u64) -> bool {
+        self.index_of(id) == Some(self.scene.active)
+    }
+
     fn index_of(&self, id: u64) -> Option<usize> {
         self.tabs.iter().position(|tab| tab.id == id)
     }

@@ -700,6 +700,7 @@ impl App {
         let mut settings = Settings::load(&state.config_dir);
         if settings.restore_window {
             let area = placement.rcNormalPosition;
+            let minimized = placement.showCmd == SW_SHOWMINIMIZED.0 as u32;
             // Windows counts this position from the corner of the work area.
             let screen = monitor(|| unsafe { MonitorFromRect(&area, MONITOR_DEFAULTTONEAREST) });
             settings.window = Some(WindowPlacement {
@@ -707,7 +708,8 @@ impl App {
                 y: area.top + screen.rcWork.top - screen.rcMonitor.top,
                 width: width(&area),
                 height: height(&area),
-                maximized: placement.showCmd == SW_SHOWMAXIMIZED.0 as u32,
+                maximized: placement.showCmd == SW_SHOWMAXIMIZED.0 as u32
+                    || minimized && placement.flags.contains(WPF_RESTORETOMAXIMIZED),
             });
             // The window is closing, so there is no place left to report a failure.
             let _ = settings.save(&state.config_dir);
@@ -790,7 +792,6 @@ impl App {
             handled = self.state.borrow_mut().key(&input, typed.dead);
             input.action = KeyAction::Repeat;
         }
-        self.type_units(&typed.others);
         handled
     }
 
@@ -809,7 +810,7 @@ impl App {
                     typed.units.push(unit);
                 } else {
                     // Another program posted it, after this key.
-                    typed.others.push(unit);
+                    self.later.borrow_mut().push_back(message);
                 }
             }
         }
@@ -859,7 +860,6 @@ impl App {
 struct Typed {
     units: Vec<u16>,
     dead: bool,
-    others: Vec<u16>,
 }
 
 fn point(lparam: LPARAM) -> POINT {
