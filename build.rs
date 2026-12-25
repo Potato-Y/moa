@@ -43,6 +43,10 @@ fn main() {
         vendor.join("ghostty-vt/lib/ghostty-vt.lib").display()
     );
     println!("cargo::rerun-if-changed=assets");
+    // Some MinGW builds link a manifest of their own, which would sit next to moa's in the
+    // program. GCC looks for it in the -B folder first, and the linker accepts an empty script.
+    fs::write(out_dir.join("default-manifest.o"), "/* empty */").unwrap();
+    println!("cargo::rustc-link-arg-bins=-B{}", out_dir.display());
     embed_resource::compile_for("assets/moa.rc", ["moa"], embed_resource::NONE)
         .manifest_required()
         .unwrap();
