@@ -3,7 +3,7 @@
 use std::{
     env, fs, io,
     os::windows::process::CommandExt,
-    path::Path,
+    path::{Path, PathBuf},
     process::{self, Command, Stdio},
     time::{Duration, SystemTime},
 };
@@ -73,16 +73,24 @@ pub fn start(config_dir: &Path) -> io::Result<()> {
         "Wait-Process -Id {} -ErrorAction Ignore; \
          winget upgrade --id {PACKAGE} --exact --source winget; \
          if ($LASTEXITCODE) {{ pause }}; \
-         & {} --config-dir {}",
+         & {} {}",
         process::id(),
         quoted(&program),
-        quoted(config_dir),
+        arguments(config_dir),
     );
     Command::new("powershell.exe")
         .args(["-NoLogo", "-NoProfile", "-Command", &script])
         .creation_flags(CREATE_NEW_CONSOLE.0)
         .spawn()?;
     Ok(())
+}
+
+/// What PowerShell starts moa with, so that it uses the same folder again.
+fn arguments(config_dir: &Path) -> String {
+    // PowerShell puts a path with a space in quotes, and a backslash at its end would escape the
+    // last one.
+    let folder: PathBuf = config_dir.components().collect();
+    format!("--config-dir {}", quoted(&folder))
 }
 
 /// For PowerShell, which also takes the curly quotes for quotes.
@@ -100,6 +108,7 @@ fn quoted(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::Args;
 
     #[test]
     fn the_new_version_is_read_from_what_winget_prints() {
@@ -161,5 +170,39 @@ mod tests {
             .collect();
         let output = String::from_utf8(output.stdout).unwrap();
         assert_eq!(output.trim(), expected.join(" "));
+    }
+
+    #[test]
+    fn moa_opens_again_with_the_same_folder() {
+        for (folder, expected) in [
+            (r"C:\my conf\", r"C:\my conf"),
+            (r"C:\my conf", r"C:\my conf"),
+            (r"C:\conf\", r"C:\conf"),
+            (r"C:\", r"C:\"),
+        ] {
+            let script = format!(
+                "& {} app::update::tests::child --exact --ignored --nocapture '--' {}",
+                quoted(&env::current_exe().unwrap()),
+                arguments(Path::new(folder)),
+            );
+            let output = Command::new("powershell.exe")
+                .args(["-NoProfile", "-Command", &script])
+                .output()
+                .unwrap();
+            let output = String::from_utf8(output.stdout).unwrap();
+            let expected = Args {
+                config_dir: Some(expected.into()),
+                ..Default::default()
+            };
+            assert!(output.contains(&format!("{expected:?}")), "{output}");
+        }
+    }
+
+    /// Prints what moa would make of its arguments.
+    #[test]
+    #[ignore = "runs inside another test"]
+    fn child() {
+        let args = env::args().skip_while(|arg| arg != "--config-dir");
+        println!("{:?}", Args::parse(args, false));
     }
 }
