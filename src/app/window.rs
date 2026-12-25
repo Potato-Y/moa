@@ -700,9 +700,11 @@ impl App {
         let mut settings = Settings::load(&state.config_dir);
         if settings.restore_window {
             let area = placement.rcNormalPosition;
+            // Windows counts this position from the corner of the work area.
+            let screen = monitor(|| unsafe { MonitorFromRect(&area, MONITOR_DEFAULTTONEAREST) });
             settings.window = Some(WindowPlacement {
-                x: area.left,
-                y: area.top,
+                x: area.left + screen.rcWork.left - screen.rcMonitor.left,
+                y: area.top + screen.rcWork.top - screen.rcMonitor.top,
                 width: width(&area),
                 height: height(&area),
                 maximized: placement.showCmd == SW_SHOWMAXIMIZED.0 as u32,
