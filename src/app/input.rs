@@ -135,6 +135,7 @@ pub fn modifiers() -> Mods {
 impl State {
     /// False if the key is left to Windows.
     pub fn key(&mut self, input: &KeyInput, dead: bool) -> bool {
+        self.finish_motion();
         let key = input.virtual_key;
         if input.action == KeyAction::Release {
             // A program that never saw the press has no use for the release.
@@ -187,6 +188,7 @@ impl State {
 
     /// Text that came without a key.
     pub fn text(&mut self, text: &str) {
+        self.finish_motion();
         if self.ui.panel_open() || self.scene_tab_is_over() {
             return;
         }
@@ -253,7 +255,7 @@ impl State {
     }
 
     /// Reports a waiting move now, because something is about to follow it.
-    fn finish_motion(&mut self) {
+    pub fn finish_motion(&mut self) {
         if let Some(at) = self.pointer.motion_at {
             self.report_motion(at);
         }
@@ -326,6 +328,12 @@ impl State {
 
     /// The pointer left the window, or another window took it.
     pub fn pointer_leave(&mut self) {
+        self.let_go();
+        self.tell_interface(PointerKind::Leave, 0);
+    }
+
+    /// Ends a drag in the shown tab, which gets the release that would otherwise go elsewhere.
+    pub fn let_go(&mut self) {
         self.finish_motion();
         let drag = std::mem::take(&mut self.pointer.drag);
         for button in std::mem::take(&mut self.pointer.held) {
@@ -336,7 +344,6 @@ impl State {
         if drag == Drag::Selection {
             self.end_selection();
         }
-        self.tell_interface(PointerKind::Leave, 0);
     }
 
     fn end_selection(&mut self) {

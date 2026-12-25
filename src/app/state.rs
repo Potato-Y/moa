@@ -312,6 +312,7 @@ impl State {
 impl State {
     /// Finished text goes to the session it was typed into.
     pub fn commit(&mut self, text: &str) {
+        self.finish_motion();
         let Some(id) = self.composing_tab() else {
             return;
         };
@@ -429,6 +430,7 @@ impl State {
         };
         match self.spawn(options) {
             Ok(tab) => {
+                self.let_go();
                 self.tabs[index] = tab;
                 self.name_tab(index);
                 self.show_tab(index);
@@ -441,6 +443,9 @@ impl State {
         let Some(index) = self.index_of(id) else {
             return;
         };
+        if index == self.scene.active {
+            self.let_go();
+        }
         self.tabs.remove(index);
         self.scene.infos.remove(index);
         let active = self.scene.active;
@@ -464,7 +469,7 @@ impl State {
 
     pub fn select_tab(&mut self, index: usize) {
         if index != self.scene.active && index < self.tabs.len() {
-            self.pointer.motion_at = None;
+            self.let_go();
             self.focus(false);
             self.show_tab(index);
         }
@@ -803,6 +808,7 @@ impl State {
     }
 
     pub fn new_tab(&mut self, command: Option<String>) {
+        self.let_go();
         self.focus(false);
         if let Err(error) = self.open_tab(command, None) {
             self.focus(true);
@@ -846,6 +852,7 @@ impl State {
     }
 
     pub fn paste(&mut self, id: u64, text: String, confirmed: bool) {
+        self.finish_motion();
         let allowed = confirmed || !self.scene.settings.confirm_multiline_paste;
         let Some(tab) = self.tab(id) else {
             return;

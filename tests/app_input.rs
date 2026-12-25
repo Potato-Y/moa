@@ -319,6 +319,28 @@ fn fast_moves_are_reported_together() {
 }
 
 #[test]
+fn a_waiting_move_comes_before_what_is_typed() {
+    let running = Running::start("\x1b[?1003h");
+    running.send(WM_MOUSEMOVE, 0, running.cell(1, 3));
+    running.send(WM_MOUSEMOVE, 0, running.cell(2, 3));
+    running.send(WM_CHAR, 'x' as usize, 1);
+    running.expect("one", "\x1b[<35;2;4M\x1b[<35;3;4Mx");
+}
+
+#[test]
+fn a_release_stays_in_the_tab_of_its_press() {
+    let running = Running::start("");
+    running.app.run(Action::NewTab);
+    running.until_text("ready");
+    running.app.run(Action::PreviousTab);
+    running.send(WM_LBUTTONDOWN, 1, running.cell(4, 4));
+    running.app.run(Action::NextTab);
+    running.send(WM_LBUTTONUP, 0, running.cell(4, 4));
+    running.expect("one", "\x1b[<0;5;5M\x1b[<0;5;5m");
+    assert_eq!(running.received("two"), "");
+}
+
+#[test]
 fn enter_comes_after_the_syllable() {
     let running = Running::start("");
     if !running.hangul() {
