@@ -3,8 +3,10 @@
 mod parse;
 mod store;
 
+pub(crate) use parse::decode;
 pub use parse::{ImportError, parse};
 pub use store::ThemeStore;
+pub(crate) use store::replace_file;
 
 use crate::model::{Rgb, Theme};
 
