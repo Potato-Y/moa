@@ -98,10 +98,29 @@ pub fn files_in(drop: HDROP) -> Vec<PathBuf> {
     }
 }
 
+/// Paths the way a shell reads them.
 pub fn quoted(files: &[PathBuf]) -> String {
-    let paths: Vec<String> = files
-        .iter()
-        .map(|file| format!("\"{}\"", file.display()))
-        .collect();
+    let quoted = |file: &PathBuf| {
+        let path = file.display().to_string();
+        // PowerShell and Bash replace these inside double quotes, and cmd.exe knows no others.
+        if path.contains(['$', '`']) {
+            format!("'{}'", path.replace('\'', "''"))
+        } else {
+            format!("\"{path}\"")
+        }
+    };
+    let paths: Vec<String> = files.iter().map(quoted).collect();
     paths.join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_are_quoted_for_a_shell() {
+        let files = [r"C:\a b\it's.txt", r"C:\it's $HOME.txt"].map(PathBuf::from);
+        let expected = r#""C:\a b\it's.txt" 'C:\it''s $HOME.txt'"#;
+        assert_eq!(quoted(&files), expected);
+    }
 }
