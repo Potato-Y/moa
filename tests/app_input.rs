@@ -295,6 +295,30 @@ fn a_click_comes_after_the_syllable() {
 }
 
 #[test]
+fn fast_moves_are_reported_together() {
+    let running = Running::start("\x1b[?1003h");
+    let moves = 40;
+    let started = Instant::now();
+    for col in 0..moves {
+        running.send(WM_MOUSEMOVE, 0, running.cell(col, 3));
+    }
+    let steps = started.elapsed().as_millis() / 16 + 2;
+    running.send(WM_LBUTTONDOWN, 1, running.cell(moves, 3));
+    running.send(WM_LBUTTONUP, 0, running.cell(moves, 3));
+    // The last move comes before the click, and nothing after it.
+    let end = "\x1b[<35;40;4M\x1b[<0;41;4M\x1b[<0;41;4m";
+    running.until(end, || running.received("one").ends_with(end));
+    let reports = running.received("one").matches("\x1b[<35").count();
+    assert!(reports as u128 <= steps, "{reports} reports, {steps} steps");
+
+    // A move that nothing follows arrives too.
+    running.send(WM_MOUSEMOVE, 0, running.cell(5, 5));
+    running.send(WM_MOUSEMOVE, 0, running.cell(6, 5));
+    let end = "\x1b[<35;7;6M";
+    running.until(end, || running.received("one").ends_with(end));
+}
+
+#[test]
 fn enter_comes_after_the_syllable() {
     let running = Running::start("");
     if !running.hangul() {
@@ -317,11 +341,10 @@ fn a_paste_comes_after_the_syllable() {
     if !running.hangul() {
         return;
     }
-    // Only text can be put back afterwards.
+    // Only text can be put back afterwards. Windows offers it in up to four formats.
     let before = clipboard::read(running.window()).unwrap();
-    if before.is_none()
-        && unsafe { windows::Win32::System::DataExchange::CountClipboardFormats() } > 0
-    {
+    let formats = unsafe { windows::Win32::System::DataExchange::CountClipboardFormats() };
+    if formats > if before.is_some() { 4 } else { 0 } {
         eprintln!("skipped: the clipboard holds something other than text");
         return;
     }
