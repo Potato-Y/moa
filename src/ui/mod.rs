@@ -9,6 +9,7 @@ mod fields;
 mod motion;
 mod overlay;
 mod panel;
+mod search;
 pub(crate) mod strings;
 #[cfg(test)]
 mod tests;
@@ -277,8 +278,11 @@ enum Id {
     Back,
     ClosePanel,
     Pages,
+    ClearSearch,
     Theme(usize),
     RemoveTheme(usize),
+    /// Shown instead of the list when no theme has the typed name.
+    NoTheme,
     Import,
     Site,
     Field(Field),
@@ -855,7 +859,9 @@ impl Ui {
             let key = (Id::Panel, 2 + self.panel.view_index());
             let scroll = canvas
                 .motion
-                .value(key, self.panel.scroll, self.panel.scroll, 100);
+                .value(key, self.panel.scroll, self.panel.scroll, 100)
+                // The list may have become shorter.
+                .min(layout.max_scroll());
             canvas.shifted(away, 0.0, |canvas| {
                 self.panel.paint(canvas, model, layout, scroll)?;
                 if let Some(thumb) = panel_thumb(layout, scroll) {
@@ -955,7 +961,10 @@ impl Ui {
                 let title = model.tabs[index].title.clone();
                 (title, String::new(), bar.tabs[index])
             }
+            // While searching, Esc does not close the panel.
+            Id::ClosePanel if self.panel.searching() => on_panel(strings.close, "")?,
             Id::ClosePanel => on_panel(strings.close, strings.escape)?,
+            Id::ClearSearch => on_panel(strings.clear_search, strings.escape)?,
             Id::Back => on_panel(strings.back, strings.escape)?,
             Id::RemoveTheme(_) => on_panel(strings.remove, strings.delete)?,
             Id::ClearFolder => on_panel(strings.use_home_folder, strings.delete)?,

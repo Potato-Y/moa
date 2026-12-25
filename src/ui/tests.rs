@@ -8,6 +8,8 @@ use crate::theme;
 use std::path::PathBuf;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
+mod search;
+
 const SIZE: SizeF = SizeF {
     width: 960.0,
     height: 640.0,
@@ -690,8 +692,17 @@ fn targets(area: RectF, hit: impl Fn(f32, f32) -> Option<(Id, u8)>) -> Vec<((Id,
 
 #[test]
 fn everything_is_large_enough_to_hit() {
-    for (width, page) in [(960.0, 0), (320.0, 1), (960.0, 2), (320.0, 3)] {
+    for (width, page, search) in [
+        (960.0, 0, false),
+        (320.0, 0, true),
+        (320.0, 1, false),
+        (960.0, 2, false),
+        (320.0, 3, false),
+    ] {
         let mut app = App::open(PAGES[page]);
+        if search {
+            app.keys(&[VK_I]);
+        }
         // Tall enough to show every row.
         app.ui.size = SizeF {
             width,
@@ -729,12 +740,14 @@ fn inside(inner: RectF, outer: RectF) -> bool {
 #[test]
 fn nothing_overlaps_at_any_size() {
     for (width, height) in SIZES {
-        for (page, korean, count) in PAGES
+        for (page, korean, count, search) in PAGES
             .into_iter()
-            .flat_map(|page| [(page, true, 1), (page, false, 7)])
+            .flat_map(|page| [(page, true, 1, None), (page, false, 7, None)])
+            .chain([VK_I, VK_X].map(|key| (Page::Theme, true, 1, Some(key))))
         {
-            let what = format!("{width}x{height} {page:?} {korean}");
+            let what = format!("{width}x{height} {page:?} {korean} {search:?}");
             let mut app = App::open(page);
+            app.keys(search.as_slice());
             app.ui.size = SizeF { width, height };
             app.state.korean = korean;
             app.tabs(count);
@@ -780,11 +793,12 @@ fn nothing_overlaps_at_any_size() {
                     assert!(item.rect.x >= layout.frame.x, "{what}");
                     assert!(item.rect.right() <= layout.frame.right(), "{what}");
                     for other in &items[index + 1..] {
-                        // Rows may hold a button, and a text its link.
+                        // Rows and the search may hold a button, and a text its link.
                         let nested = matches!(
                             other.id,
                             Some(
                                 Id::RemoveTheme(_)
+                                    | Id::ClearSearch
                                     | Id::ResetShortcut(_)
                                     | Id::ClearFolder
                                     | Id::Site

@@ -23,6 +23,9 @@ strings! {
     terminal "터미널" "Terminal";
     shortcuts "단축키" "Shortcuts";
 
+    type_to_search "이름을 입력해 검색" "Type to search";
+    clear_search "검색어 지우기" "Clear search";
+    no_theme "일치하는 테마가 없습니다." "No themes match.";
     remove "제거" "Remove";
     import_themes "테마 가져오기…" "Import themes…";
     theme_site "iterm2colorschemes.com" "iterm2colorschemes.com";

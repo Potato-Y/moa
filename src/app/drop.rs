@@ -169,7 +169,10 @@ mod tests {
         let both = [theme.clone(), broken];
         assert_eq!(purpose(&both), Some(DropHint::ImportTheme));
         assert_eq!(purpose(&[theme, notes]), Some(DropHint::PastePath));
-        assert_eq!(purpose(std::slice::from_ref(&folder)), Some(DropHint::PastePath));
+        assert_eq!(
+            purpose(std::slice::from_ref(&folder)),
+            Some(DropHint::PastePath)
+        );
         fs::remove_dir_all(folder).unwrap();
     }
 }

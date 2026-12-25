@@ -5,7 +5,7 @@
 //! borrowed.
 
 mod args;
-mod clipboard;
+pub mod clipboard;
 mod dialogs;
 mod drop;
 mod ime;
