@@ -442,6 +442,76 @@ fn an_open_panel_has_the_keyboard() {
 }
 
 #[test]
+fn the_keyboard_moves_between_the_panel_and_the_terminal() {
+    let mut app = App::open(Page::Look);
+    let terminal = (100.0, 300.0);
+    let panel = app.ui.panel_layout(&app.state.model()).unwrap().frame;
+    let border = (panel.x + 3.0, panel.y + 3.0);
+    let new_tab = app.bar().new_tab.center();
+    let ways = [
+        (Some(terminal), false),
+        (Some(border), true),
+        (Some(new_tab), false),
+        // The shortcut.
+        (None, true),
+        (None, false),
+    ];
+    for (index, (click, to_panel)) in ways.into_iter().enumerate() {
+        match click {
+            Some(at) => app.click(at),
+            None => assert!(app.ui.switch_keys()),
+        }
+        assert_eq!(app.ui.panel_has_keys(), to_panel, "way {index}");
+        assert_eq!(app.chord(0, VK_A).consumed, to_panel, "way {index}");
+        assert!(app.ui.panel_open(), "way {index}");
+    }
+    // It starts in the panel again.
+    app.ui.close_panel();
+    assert!(!app.ui.panel_has_keys());
+    assert!(!app.ui.switch_keys());
+    app.ui.open_panel(Page::Look);
+    assert!(app.ui.panel_has_keys());
+}
+
+#[test]
+fn a_panel_over_the_whole_window_keeps_the_keyboard() {
+    let mut app = App::open(Page::Look);
+    app.click((100.0, 300.0));
+    app.ui.size.width = 480.0;
+    assert!(app.ui.panel_has_keys());
+    app.ui.switch_keys();
+    app.click((3.0, 300.0));
+    assert!(app.ui.panel_has_keys());
+    app.ui.size.width = SIZE.width;
+    assert!(!app.ui.panel_has_keys());
+}
+
+#[test]
+fn a_theme_on_trial_stays_while_the_terminal_has_the_keyboard() {
+    let mut app = App::open(Page::Theme);
+    app.keys(&[VK_DOWN]);
+    app.click((100.0, 300.0));
+    assert_eq!(app.state.preview.as_deref(), Some("moa Light"));
+    app.ui.switch_keys();
+    app.keys(&[VK_DOWN]);
+    assert_eq!(app.state.preview.as_deref(), Some("Imported 1"));
+    app.click((100.0, 300.0));
+    let response = app.ui.close_panel();
+    app.apply(&response);
+    assert_eq!(app.state.preview, None);
+}
+
+#[test]
+fn leaving_for_the_terminal_ends_a_recording() {
+    let mut app = App::open(Page::Shortcuts);
+    app.keys(&[VK_RETURN]);
+    app.click((100.0, 300.0));
+    app.ui.switch_keys();
+    app.chord(Mods::CTRL | Mods::ALT, VK_J);
+    assert_eq!(app.state.settings, Settings::default());
+}
+
+#[test]
 fn tab_goes_around_inside_the_panel() {
     for page in PAGES {
         let mut app = App::open(page);

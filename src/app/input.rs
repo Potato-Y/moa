@@ -148,7 +148,7 @@ impl State {
             }
             return sent.is_some();
         }
-        if self.ui.panel_open() {
+        if self.ui.panel_has_keys() {
             let response = self.ui.key(key, input.mods, &self.scene.model());
             let consumed = response.consumed;
             self.respond(response);
@@ -189,7 +189,7 @@ impl State {
     /// Text that came without a key.
     pub fn text(&mut self, text: &str) {
         self.finish_motion();
-        if self.ui.panel_open() || self.scene_tab_is_over() {
+        if self.ui.panel_has_keys() || self.scene_tab_is_over() {
             return;
         }
         if let Some(tab) = self.active_tab() {

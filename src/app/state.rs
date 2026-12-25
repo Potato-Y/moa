@@ -831,6 +831,10 @@ impl State {
             Action::FontLarger => self.resize_font(Some(1.0)),
             Action::FontSmaller => self.resize_font(Some(-1.0)),
             Action::FontReset => self.resize_font(None),
+            Action::SwitchFocus => return self.ui.switch_keys(),
+            Action::Settings if self.ui.panel_open() && !self.ui.panel_has_keys() => {
+                self.ui.switch_keys();
+            }
             Action::Settings => {
                 self.prepare_panel();
                 let page = self.ui.last_page();
@@ -1214,7 +1218,7 @@ impl State {
 
         let options = PaintOptions {
             theme: model.theme,
-            focused: model.window.active && !self.ui.panel_open(),
+            focused: model.window.active && !self.ui.panel_has_keys(),
             cursor_on: self.cursor_on,
             cursor_shape_override: None,
             preedit: preedit.as_ref(),

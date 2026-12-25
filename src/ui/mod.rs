@@ -416,6 +416,21 @@ impl Ui {
         self.panel.open
     }
 
+    /// Whether keys go to the panel and not to the terminal.
+    pub fn panel_has_keys(&self) -> bool {
+        self.panel.has_keys(Panel::frame(self.size, 0.0))
+    }
+
+    /// Moves the keyboard between the panel and the terminal. False while the panel is closed.
+    pub fn switch_keys(&mut self) -> bool {
+        if self.panel.open {
+            let to_panel = !self.panel_has_keys();
+            self.panel.ring |= to_panel;
+            self.panel.hold_keys(to_panel);
+        }
+        self.panel.open
+    }
+
     /// The page that was open last.
     pub fn last_page(&self) -> Page {
         self.panel.page()
@@ -502,6 +517,13 @@ impl Ui {
             (PointerKind::Move, Press::On { .. }) => self.drag((x, y), model, &mut out),
             (PointerKind::Down(button), Press::None) => {
                 self.press = Press::Elsewhere;
+                let panel = Panel::frame(self.size, titlebar::height(model));
+                if self.hover.is_none() || matches!(self.hover, Some((Id::Tab(_) | Id::NewTab, _)))
+                {
+                    self.panel.hold_keys(false);
+                } else if panel.contains(x, y) {
+                    self.panel.hold_keys(true);
+                }
                 if let Some((id, part)) = self.hover {
                     self.tip_done = true;
                     let mut grab = 0.0;
@@ -561,12 +583,14 @@ impl Ui {
         out
     }
 
-    /// Ask this before the app's own shortcuts, because the panel can be recording one. It runs
-    /// those shortcuts itself while it is open, and the terminal gets no keys at all. What is not
-    /// consumed then belongs to Windows, like Alt+F4.
+    /// Ask this before the app's own shortcuts, because the panel can be recording one. While the
+    /// panel has the keyboard, it runs those shortcuts itself, and the terminal gets no keys at
+    /// all. What is not consumed then belongs to Windows, like Alt+F4.
     pub fn key(&mut self, virtual_key: u16, mods: Mods, model: &UiModel) -> Response {
         let mut out = Response::default();
-        if let Some(layout) = self.panel_layout(model) {
+        if self.panel_has_keys()
+            && let Some(layout) = self.panel_layout(model)
+        {
             self.panel.key(virtual_key, mods, &layout, model, &mut out);
             self.settle(model);
         }

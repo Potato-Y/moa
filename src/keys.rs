@@ -52,6 +52,7 @@ actions! {
     FontSmaller "font_smaller" "글자 작게" "Smaller text" CTRL, VK_OEM_MINUS;
     FontReset "font_reset" "글자 크기 되돌리기" "Reset text size" CTRL, VK_0;
     Settings "settings" "설정" "Settings" CTRL, VK_OEM_COMMA;
+    SwitchFocus "switch_focus" "설정과 터미널 전환" "Switch between settings and terminal" 0, VK_F6;
     FullScreen "full_screen" "전체 화면" "Full screen" 0, VK_F11;
     ScrollPageUp "scroll_page_up" "한 화면 위로" "Scroll up one page" SHIFT, VK_PRIOR;
     ScrollPageDown "scroll_page_down" "한 화면 아래로" "Scroll down one page" SHIFT, VK_NEXT;
@@ -253,7 +254,7 @@ mod tests {
             next_tab ctrl+tab, previous_tab ctrl+shift+tab, copy ctrl+shift+c, \
             paste ctrl+shift+v, copy_or_interrupt ctrl+c, paste_text ctrl+v, \
             select_all ctrl+shift+a, font_larger ctrl+=, font_smaller ctrl+-, \
-            font_reset ctrl+0, settings ctrl+comma, full_screen f11, \
+            font_reset ctrl+0, settings ctrl+comma, switch_focus f6, full_screen f11, \
             scroll_page_up shift+pageup, scroll_page_down shift+pagedown, \
             scroll_top ctrl+shift+home, scroll_bottom ctrl+shift+end";
         let actual: Vec<String> = ACTIONS

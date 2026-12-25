@@ -1001,7 +1001,7 @@ impl App {
 
     /// The panel takes keys, not text.
     pub(super) fn follow_panel(&self) {
-        let off = self.state.borrow().ui.panel_open();
+        let off = self.state.borrow().ui.panel_has_keys();
         if self.input_method_off.replace(off) != off {
             let flags = if off { 0 } else { IACE_DEFAULT };
             let _ = unsafe { ImmAssociateContextEx(self.window, HIMC::default(), flags) };

@@ -440,6 +440,55 @@ fn the_panel_gets_keys_and_hangul_comes_back() {
 }
 
 #[test]
+fn the_terminal_can_be_used_next_to_the_open_panel() {
+    let running = Running::start("");
+    let click = "\x1b[<0;3;4M\x1b[<0;3;4m";
+    running.key(VK_F6);
+    running.expect("one", "\x1b[17~");
+
+    running.app.run(Action::Settings);
+    running.key(VK_L);
+    // Keys are posted, and a click that is sent would overtake them.
+    running.run_for(Duration::from_millis(100));
+    running.send(WM_LBUTTONDOWN, 1, running.cell(2, 3));
+    running.send(WM_LBUTTONUP, 0, running.cell(2, 3));
+    running.key(VK_UP);
+    let mut expected = format!("\x1b[17~{click}\x1b[A");
+    running.expect("one", &expected);
+
+    // To the panel, where keys and text stay, and back.
+    running.key(VK_F6);
+    running.key(VK_UP);
+    running.post("x");
+    running.key(VK_F6);
+    running.key(VK_DOWN);
+    expected += "\x1b[B";
+    running.expect("one", &expected);
+
+    if running.hangul() {
+        running.compose("한");
+        running.key(VK_F6);
+        expected += "한";
+        running.expect("one", &expected);
+        let off = unsafe { ImmGetContext(running.window()) };
+        assert!(off.is_invalid(), "the input method would take the letters");
+        // The shortcut for the settings goes there too.
+        running.key(VK_F6);
+        running.run_for(Duration::from_millis(100));
+        running.app.run(Action::Settings);
+        running.key(VK_UP);
+        // The first one clears the search for the L.
+        running.key(VK_ESCAPE);
+        running.key(VK_ESCAPE);
+        running.run_for(Duration::from_millis(100));
+        running.compose("글");
+        running.complete();
+        expected += "글";
+        running.expect("one", &expected);
+    }
+}
+
+#[test]
 fn injected_text_keeps_its_order() {
     let running = Running::start("");
     running.post("가🙂b");

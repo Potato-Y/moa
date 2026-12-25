@@ -63,6 +63,8 @@ struct Recording {
 
 pub struct Panel {
     pub open: bool,
+    /// Otherwise the terminal has the keyboard, although the panel is open.
+    holds_keys: bool,
     view: View,
     /// `None`, or something that is gone by now: the first or the chosen item of the page.
     focus: Option<Id>,
@@ -251,6 +253,7 @@ impl Panel {
     pub fn new() -> Self {
         Self {
             open: false,
+            holds_keys: true,
             view: View::Page(Page::Theme),
             focus: None,
             ring: false,
@@ -285,7 +288,23 @@ impl Panel {
             self.ring = false;
         }
         self.open = true;
+        self.holds_keys = true;
         self.go(View::Page(page), out);
+    }
+
+    /// Whether keys go to the panel. In a small window its `frame` leaves no terminal to see, so
+    /// nobody could type there.
+    pub fn has_keys(&self, frame: RectF) -> bool {
+        self.open && (self.holds_keys || frame.x <= MARGIN)
+    }
+
+    /// Gives the keyboard to the panel, or to the terminal. A theme on trial stays, so people can
+    /// see it at work.
+    pub fn hold_keys(&mut self, holds: bool) {
+        self.holds_keys = holds;
+        if !holds {
+            self.recording = None;
+        }
     }
 
     pub fn close(&mut self, out: &mut Response) {
@@ -385,7 +404,8 @@ impl Panel {
             let field = RectF::new(title.x, close.y, title.width, close.height);
             let kind = Kind::Search {
                 text: self.search.0.clone(),
-                typing: matches!(self.focus, Some(Id::Theme(_) | Id::NoTheme)),
+                typing: matches!(self.focus, Some(Id::Theme(_) | Id::NoTheme))
+                    && self.has_keys(frame),
             };
             header.push(None, field, kind);
             let (_, clear) = field.split_right(close.width);
@@ -582,7 +602,12 @@ impl Panel {
         } else {
             None
         };
-        let has_focus = |item: &Item| item.id.is_some() && item.id == focused;
+        let color = if self.has_keys(layout.frame) {
+            canvas.colors.accent
+        } else {
+            canvas.colors.quiet
+        };
+        let ring = |item: &Item| (item.id.is_some() && item.id == focused).then_some(color);
         canvas.raise(layout.frame, RADIUS, 28.0);
         let viewport = layout.viewport;
         // The last row must not poke out of the round corners.
@@ -594,9 +619,7 @@ impl Panel {
             for item in &layout.content {
                 let rect = item.rect.shift(0.0, -scroll);
                 if rect.overlaps(viewport) {
-                    canvas.shifted(0.0, -scroll, |canvas| {
-                        item.paint(canvas, model, has_focus(item))
-                    })?;
+                    canvas.shifted(0.0, -scroll, |canvas| item.paint(canvas, model, ring(item)))?;
                 }
             }
             Ok(())
@@ -608,7 +631,7 @@ impl Panel {
             canvas.hairline(viewport.x + 1.0, viewport.bottom(), viewport.width - 2.0);
         }
         for item in layout.header.iter().chain(&layout.footer) {
-            item.paint(canvas, model, has_focus(item))?;
+            item.paint(canvas, model, ring(item))?;
         }
         Ok(())
     }
@@ -722,7 +745,7 @@ impl Panel {
         self.reveal = true;
     }
 
-    /// The panel has the keyboard while it is open.
+    /// Only for a panel that has the keyboard.
     pub fn key(
         &mut self,
         virtual_key: u16,

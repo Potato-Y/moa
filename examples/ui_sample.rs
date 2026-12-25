@@ -221,6 +221,11 @@ fn main() -> Result<()> {
         stage.tabs(8);
         stage.hover(40.0, 16.0);
     })?;
+    shoot("panel-behind", (960.0, 640.0), 96.0, Dark, &|stage| {
+        stage.open(Page::Theme);
+        stage.press(VK_DOWN);
+        stage.ui.switch_keys();
+    })?;
     shoot("recording", (960.0, 640.0), 96.0, Dark, &|stage| {
         stage.open(Page::Shortcuts);
         stage.press(VK_DOWN);

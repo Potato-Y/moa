@@ -145,7 +145,8 @@ impl Item {
         }
     }
 
-    pub fn paint(&self, canvas: &mut Canvas, model: &UiModel, focused: bool) -> Result<()> {
+    /// `ring` is the color of the line around the item that has the focus.
+    pub fn paint(&self, canvas: &mut Canvas, model: &UiModel, ring: Option<Rgb>) -> Result<()> {
         let inner = self.rect.inset(BLEED, 0.0);
         let colors = canvas.colors.clone();
         match (&self.kind, self.id) {
@@ -254,13 +255,15 @@ impl Item {
             _ => {}
         }
         // An empty list has nothing to mark. The caret in the search shows where keys go.
-        if focused && !matches!(self.kind, Kind::Empty(_)) {
+        if let Some(ring) = ring
+            && !matches!(self.kind, Kind::Empty(_))
+        {
             // Rows are clipped at their edge, so the ring stays inside.
             let (rect, radius) = match self.kind {
                 Kind::Segments { .. } | Kind::Button(_) => (self.rect.inset(-3.0, -3.0), 11.0),
                 _ => (self.rect, 8.0),
             };
-            canvas.outline(rect, radius, colors.accent, 2.0);
+            canvas.outline(rect, radius, ring, 2.0);
         }
         Ok(())
     }
