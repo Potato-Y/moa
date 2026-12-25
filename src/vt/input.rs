@@ -139,7 +139,9 @@ impl Terminal {
         }
 
         let mime = GhosttyString::from(MIME);
-        let mut text = text;
+        // Text from Windows ends lines with two characters, and a program takes each for an Enter.
+        let text = text.replace("\r\n", "\n");
+        let mut text = text.as_str();
         let request = GhosttyPaste {
             size: size_of::<GhosttyPaste>(),
             location: 0,

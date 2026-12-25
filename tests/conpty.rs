@@ -250,7 +250,9 @@ fn a_large_paste_arrives_whole() {
     };
     noise(&mut running, &mut expected);
     assert_eq!(running.session.paste(&text, false), Paste::Sent);
-    expected += &format!("\x1b[200~{text}\x1b[201~");
+    // One character ends a line, or a shell sees two.
+    let sent = text.replace("\r\n", "\n");
+    expected += &format!("\x1b[200~{sent}\x1b[201~");
     noise(&mut running, &mut expected);
     running.session.commit_text("END");
     running.until_text("recorded");

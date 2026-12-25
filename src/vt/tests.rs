@@ -312,11 +312,13 @@ mod terminal {
         assert_eq!(terminal.paste("", false), Paste::Empty);
         assert_eq!(terminal.paste("a\nb", false), Paste::NeedsConfirmation);
         assert_eq!(messages(&output), [""; 0]);
-        assert_eq!(terminal.paste("a\nb", true), Paste::Sent);
-        assert_eq!(messages(&output), ["a\rb"]);
+        for text in ["a\nb", "a\r\nb"] {
+            assert_eq!(terminal.paste(text, true), Paste::Sent);
+            assert_eq!(messages(&output), ["a\rb"]);
+        }
         terminal.write(b"\x1b[?2004h");
         assert_eq!(terminal.paste("a\r\nb", false), Paste::Sent);
-        assert_eq!(messages(&output), ["\x1b[200~a\r\nb\x1b[201~"]);
+        assert_eq!(messages(&output), ["\x1b[200~a\nb\x1b[201~"]);
         let escape = "x\x1b[201~y";
         assert_eq!(terminal.paste(escape, false), Paste::NeedsConfirmation);
         assert_eq!(terminal.paste(escape, true), Paste::Sent);
