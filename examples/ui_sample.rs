@@ -145,10 +145,10 @@ fn main() -> Result<()> {
             "“Rose Dusk” is now your theme."
         }
         .into(),
-        button: Some((
+        buttons: vec![(
             if korean { "되돌리기" } else { "Undo" }.into(),
             BannerAction::UndoTheme,
-        )),
+        )],
         kind: BannerKind::Info,
     };
     shoot("banner", wide, 96.0, Dark, &|stage| {
@@ -163,10 +163,50 @@ fn main() -> Result<()> {
             text:
                 "‘pwsh.exe’를 시작하지 못해 기본 셸을 열었습니다. 지정한 파일을 찾을 수 없습니다."
                     .into(),
-            button: Some(("다시 시작".into(), BannerAction::RestartShell)),
+            buttons: vec![("다시 시작".into(), BannerAction::RestartShell)],
             kind: BannerKind::Problem,
         });
     })?;
+    let update = |korean: bool| {
+        let [text, later, update] = if korean {
+            [
+                "moa 0.2.0 버전이 나왔습니다. 업데이트하면 다시 시작됩니다.",
+                "나중에",
+                "업데이트",
+            ]
+        } else {
+            [
+                "moa 0.2.0 is available. Updating restarts moa.",
+                "Later",
+                "Update",
+            ]
+        };
+        Banner {
+            text: text.into(),
+            buttons: vec![
+                (later.into(), BannerAction::Dismiss),
+                (update.into(), BannerAction::Update),
+            ],
+            kind: BannerKind::Question,
+        }
+    };
+    shoot("banner-update", wide, 96.0, Dark, &|stage| {
+        stage.ui.show_banner(update(true))
+    })?;
+    shoot(
+        "banner-update-light",
+        (560.0, 360.0),
+        168.0,
+        Light,
+        &|stage| stage.ui.show_banner(update(false)),
+    )?;
+    shoot(
+        "banner-update-tiny",
+        (320.0, 200.0),
+        96.0,
+        Contrast,
+        &|stage| stage.ui.show_banner(update(true)),
+    )?;
     shoot("drop-theme", wide, 96.0, Dark, &|stage| {
         stage.ui.set_drop_hint(Some(DropHint::ImportTheme));
     })?;

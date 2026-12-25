@@ -66,6 +66,7 @@ pub struct Settings {
     pub restore_window: bool,
     /// Only matters while a program is running.
     pub confirm_close: bool,
+    pub check_updates: bool,
     pub window: Option<WindowPlacement>,
     pub keys: KeyBindings,
 }
@@ -90,6 +91,7 @@ impl Default for Settings {
             confirm_multiline_paste: true,
             restore_window: true,
             confirm_close: true,
+            check_updates: true,
             window: None,
             keys: KeyBindings::default(),
         }
@@ -165,6 +167,7 @@ impl Settings {
             "confirm_multiline_paste" => read_bool(&mut self.confirm_multiline_paste, value),
             "restore_window" => read_bool(&mut self.restore_window, value),
             "confirm_close" => read_bool(&mut self.confirm_close, value),
+            "check_updates" => read_bool(&mut self.check_updates, value),
             "window" => self.window = parse_window(value),
             _ => {
                 let name = key.strip_prefix("key.");
@@ -201,6 +204,7 @@ impl Settings {
             ),
             ("restore_window", self.restore_window.to_string()),
             ("confirm_close", self.confirm_close.to_string()),
+            ("check_updates", self.check_updates.to_string()),
             ("window", self.window.map(print_window).unwrap_or_default()),
         ]
         .map(|(key, value)| Entry {

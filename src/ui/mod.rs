@@ -179,18 +179,23 @@ pub enum Page {
 pub enum BannerAction {
     UndoTheme,
     RestartShell,
+    Update,
+    /// Only takes the banner away.
+    Dismiss,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BannerKind {
     Info,
     Problem,
+    /// Stays until people answer it. Other banners go before it.
+    Question,
 }
 
 #[derive(Clone, Debug)]
 pub struct Banner {
     pub text: String,
-    pub button: Option<(String, BannerAction)>,
+    pub buttons: Vec<(String, BannerAction)>,
     pub kind: BannerKind,
 }
 
@@ -292,7 +297,7 @@ enum Id {
     ResetShortcut(usize),
 
     Banner,
-    BannerButton,
+    BannerButton(usize),
     Tip,
     DropHint,
 }
@@ -317,6 +322,16 @@ struct ShownBanner {
     /// Starts over whenever the pointer leaves the banner.
     since: Option<Instant>,
     leaving: bool,
+}
+
+impl ShownBanner {
+    fn new(banner: Banner) -> Self {
+        Self {
+            banner,
+            since: None,
+            leaving: false,
+        }
+    }
 }
 
 /// The tabs as last drawn, to see what changed.
@@ -347,6 +362,8 @@ pub struct Ui {
     tabs: Tabs,
     panel: Panel,
     banner: Option<ShownBanner>,
+    /// A question that another banner went before.
+    waiting: Option<Banner>,
     scrollbar: Scrollbar,
     /// The thumb was used and the next frame starts its timer.
     thumb_used: bool,
@@ -368,6 +385,7 @@ impl Ui {
             tabs: Tabs::default(),
             panel: Panel::new(),
             banner: None,
+            waiting: None,
             scrollbar: Scrollbar::default(),
             thumb_used: false,
             thumb_since: None,
@@ -424,18 +442,23 @@ impl Ui {
 
     /// Replaces the current banner.
     pub fn show_banner(&mut self, banner: Banner) {
-        self.banner = Some(ShownBanner {
-            banner,
-            since: None,
-            leaving: false,
-        });
+        let is_question = banner.kind == BannerKind::Question;
+        let old = self.banner.replace(ShownBanner::new(banner));
+        if is_question {
+            self.waiting = None;
+        } else if let Some(old) = old
+            && old.banner.kind == BannerKind::Question
+            && !old.leaving
+        {
+            self.waiting = Some(old.banner);
+        }
     }
 
     /// Takes back a banner whose button makes no sense any more.
     pub fn withdraw_banner(&mut self, action: BannerAction) {
         if let Some(shown) = &mut self.banner
-            && let Some((_, offered)) = &shown.banner.button
-            && *offered == action
+            && let buttons = &shown.banner.buttons
+            && buttons.iter().any(|(_, offered)| *offered == action)
         {
             shown.leaving = true;
         }
@@ -599,7 +622,7 @@ impl Ui {
             | Id::TitleBar
             | Id::Panel
             | Id::Banner
-            | Id::BannerButton => {}
+            | Id::BannerButton(_) => {}
             _ => {
                 self.panel.press(id, out);
                 self.slide(id, x, model, out);
@@ -640,12 +663,12 @@ impl Ui {
                     y: more.bottom() + 4.0,
                 });
             }
-            (Id::BannerButton, _) => {
+            (Id::BannerButton(index), _) => {
                 if let Some(shown) = &mut self.banner
-                    && let Some((_, action)) = shown.banner.button
+                    && let Some((_, action)) = shown.banner.buttons.get(index)
                 {
                     shown.leaving = true;
-                    out.actions.push(UiAction::Banner(action));
+                    out.actions.push(UiAction::Banner(*action));
                 }
             }
             _ => {
@@ -716,15 +739,9 @@ impl Ui {
             && banner.frame.contains(x, y)
             && self.banner.as_ref().is_some_and(|shown| !shown.leaving)
         {
-            let on_button = banner.button.is_some_and(|button| button.contains(x, y));
-            return Some((
-                if on_button {
-                    Id::BannerButton
-                } else {
-                    Id::Banner
-                },
-                0,
-            ));
+            let mut buttons = banner.buttons.iter();
+            let on_button = buttons.position(|button| button.contains(x, y));
+            return Some((on_button.map_or(Id::Banner, Id::BannerButton), 0));
         }
         if let Some(layout) = self.panel_layout(model)
             && layout.frame.contains(x, y)
@@ -754,7 +771,7 @@ impl Ui {
             self.hover = self.hovered(model);
         }
         let on_banner =
-            |hover: Option<(Id, u8)>| matches!(hover, Some((Id::Banner | Id::BannerButton, _)));
+            |hover: Option<(Id, u8)>| matches!(hover, Some((Id::Banner | Id::BannerButton(_), _)));
         if on_banner(before)
             && !on_banner(self.hover)
             && let Some(shown) = &mut self.banner
@@ -838,14 +855,17 @@ impl Ui {
         let thumb = self.thumb(model);
 
         let mut banner_alpha = 0.0;
+        let mut comes_back = false;
         if let Some(shown) = &mut self.banner {
-            let hovered = matches!(self.hover, Some((Id::Banner | Id::BannerButton, _)));
+            let stays = shown.banner.kind == BannerKind::Question
+                || matches!(self.hover, Some((Id::Banner | Id::BannerButton(_), _)));
             let since = *shown.since.get_or_insert(now);
-            shown.leaving |= !hovered && self.motion.reached(since, BANNER_TIME);
+            shown.leaving |= !stays && self.motion.reached(since, BANNER_TIME);
             let target = f32::from(!shown.leaving);
             banner_alpha = self.motion.value((Id::Banner, 1), target, 0.0, 160);
             if shown.leaving && banner_alpha == 0.0 {
-                self.banner = None;
+                self.banner = self.waiting.take().map(ShownBanner::new);
+                comes_back = self.banner.is_some();
             }
         }
         let banner = self.banner_layout(model);
@@ -897,7 +917,7 @@ impl Ui {
             let alpha = canvas.motion.value((Id::Tip, 0), 1.0, 0.0, 100);
             canvas.faded(alpha, |canvas| tip.paint(canvas, rect))?;
         }
-        Ok(self.motion.end())
+        Ok(self.motion.end() || comes_back)
     }
 
     /// Notices opened, closed, and newly chosen tabs, and keeps the active one in view.

@@ -61,6 +61,7 @@ fn every_setting_survives_a_round_trip() {
         confirm_multiline_paste: false,
         restore_window: false,
         confirm_close: false,
+        check_updates: false,
         window: Some(WindowPlacement {
             x: -1920,
             y: 12,

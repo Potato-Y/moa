@@ -61,6 +61,7 @@ strings! {
     confirm_paste "여러 줄 붙여넣기 전에 확인" "Ask before pasting several lines";
     restore_window "창 크기와 위치 기억" "Remember window size and position";
     confirm_close "실행 중인 작업이 있으면 닫기 전에 확인" "Ask before closing while something runs";
+    check_updates "새 버전 자동 확인" "Check for new versions";
 
     reset "기본값으로" "Reset";
     unset "없음" "None";
@@ -88,6 +89,10 @@ strings! {
     restart "다시 시작" "Restart";
     shell_failed "{}을(를) 시작하지 못해 기본 셸을 열었습니다." "Could not start {}, so the default shell opened.";
     console_missing "moa.exe 옆에 conpty.dll이나 OpenConsole.exe가 없어 입력이 일부 사라질 수 있습니다." "conpty.dll or OpenConsole.exe is missing next to moa.exe, so some input may be lost.";
+    update_ready "moa {} 버전이 나왔습니다. 업데이트하면 다시 시작됩니다." "moa {} is available. Updating restarts moa.";
+    update_alone "다른 moa 창을 모두 닫은 뒤 업데이트해 주세요." "Close the other moa windows, then update.";
+    update "업데이트" "Update";
+    later "나중에" "Later";
     save_failed "설정을 저장하지 못했습니다. {}" "Could not save the settings. {}";
     remove_failed "테마를 제거하지 못했습니다. {}" "Could not remove the theme. {}";
     clipboard_failed "다른 프로그램이 클립보드를 쓰고 있습니다." "Another program is using the clipboard.";

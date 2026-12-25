@@ -28,6 +28,7 @@ pub enum Field {
     ConfirmPaste,
     RestoreWindow,
     ConfirmClose,
+    CheckUpdates,
 }
 
 /// `None` is a line between groups.
@@ -41,7 +42,7 @@ pub const LOOK: [Option<Field>; 8] = [
     Some(Field::Cursor),
     Some(Field::CursorBlink),
 ];
-pub const TERMINAL: [Option<Field>; 11] = [
+pub const TERMINAL: [Option<Field>; 12] = [
     Some(Field::Shell),
     Some(Field::StartFolder),
     Some(Field::Scrollback),
@@ -53,6 +54,7 @@ pub const TERMINAL: [Option<Field>; 11] = [
     None,
     Some(Field::RestoreWindow),
     Some(Field::ConfirmClose),
+    Some(Field::CheckUpdates),
 ];
 
 const CURSORS: [CursorShape; 4] = [
@@ -145,6 +147,7 @@ impl Field {
             Self::ConfirmPaste => strings.confirm_paste,
             Self::RestoreWindow => strings.restore_window,
             Self::ConfirmClose => strings.confirm_close,
+            Self::CheckUpdates => strings.check_updates,
         }
     }
 
@@ -228,6 +231,7 @@ impl Field {
             Self::ConfirmPaste => Control::Switch(settings.confirm_multiline_paste),
             Self::RestoreWindow => Control::Switch(settings.restore_window),
             Self::ConfirmClose => Control::Switch(settings.confirm_close),
+            Self::CheckUpdates => Control::Switch(settings.check_updates),
         }
     }
 
@@ -247,6 +251,7 @@ impl Field {
             Self::ConfirmPaste => settings.confirm_multiline_paste = value != 0,
             Self::RestoreWindow => settings.restore_window = value != 0,
             Self::ConfirmClose => settings.confirm_close = value != 0,
+            Self::CheckUpdates => settings.check_updates = value != 0,
             // Set from a list or a dialog.
             Self::Font | Self::Shell | Self::StartFolder => {}
         }

@@ -1,7 +1,7 @@
 //! Everything moa knows about itself. Nothing here calls a Windows function that could call back
 //! into the window procedure, which would find this borrowed. Such calls leave as an [`Effect`].
 
-use super::{ime::Composition, input::Pointer, shells, system::System};
+use super::{ime::Composition, input::Pointer, shells, system::System, update};
 use crate::{
     keys::Action,
     model::{Frame, GridSize, PixelRect, Preedit, Rgb, Theme},
@@ -48,6 +48,10 @@ const BLINK_TIME: Duration = Duration::from_secs(10);
 const FLASH_TIME: Duration = Duration::from_millis(180);
 /// Between tries to get a graphics device back, and between looks at whether moa is still covered.
 const PATIENCE: Duration = Duration::from_millis(250);
+/// Looking for a new version stays out of the way of the start.
+const FIRST_UPDATE: Duration = Duration::from_secs(5);
+/// Between looks at whether a day is over.
+const NEXT_UPDATE: Duration = Duration::from_secs(60 * 60);
 /// The terminal's text size is in points, and one point is a 72nd of an inch.
 const BASE_DPI: f32 = 96.0;
 
@@ -81,6 +85,7 @@ pub enum Effect {
     },
     Beep,
     Attention,
+    Update,
 }
 
 pub struct Tab {
@@ -154,6 +159,7 @@ pub struct State {
     wake: Wake,
     store: ThemeStore,
     fonts: Option<Receiver<Vec<String>>>,
+    newer: Option<Receiver<Option<String>>>,
     /// The theme from before an import, for undo.
     replaced_theme: Option<String>,
     next_tab: u64,
@@ -173,6 +179,8 @@ pub struct State {
     flash: Option<Instant>,
     animate_at: Option<Instant>,
     save_at: Option<Instant>,
+    /// `None` when winget could not update this moa anyway.
+    update_at: Option<Instant>,
     graphics_at: Option<Instant>,
     /// When the last frame reached the display.
     pub presented: Instant,
@@ -222,6 +230,7 @@ impl State {
             window,
             wake,
             fonts: None,
+            newer: None,
             replaced_theme: None,
             next_tab: 0,
             graphics: Some(graphics),
@@ -241,6 +250,7 @@ impl State {
             flash: None,
             animate_at: None,
             save_at: None,
+            update_at: update::is_installed().then(|| Instant::now() + FIRST_UPDATE),
             graphics_at: None,
             presented: Instant::now(),
         })
@@ -301,8 +311,21 @@ impl State {
     pub fn problem(&mut self, text: String) {
         self.ui.show_banner(Banner {
             text,
-            button: None,
+            buttons: Vec::new(),
             kind: BannerKind::Problem,
+        });
+        self.redraw = true;
+    }
+
+    pub fn offer_update(&mut self, text: String) {
+        let strings = self.scene.strings();
+        self.ui.show_banner(Banner {
+            text,
+            buttons: vec![
+                (strings.later.into(), BannerAction::Dismiss),
+                (strings.update.into(), BannerAction::Update),
+            ],
+            kind: BannerKind::Question,
         });
         self.redraw = true;
     }
@@ -510,7 +533,7 @@ impl State {
             let strings = self.scene.strings();
             self.ui.show_banner(Banner {
                 text: strings.exited.replace("{}", &code.to_string()),
-                button: Some((strings.restart.into(), BannerAction::RestartShell)),
+                buttons: vec![(strings.restart.into(), BannerAction::RestartShell)],
                 kind: BannerKind::Problem,
             });
         }
@@ -603,6 +626,19 @@ impl State {
         }
     }
 
+    fn look_for_update(&mut self) {
+        if !self.scene.settings.check_updates || !update::is_due(&self.config_dir) {
+            return;
+        }
+        let (sender, receiver) = channel();
+        let wake = self.wake.clone();
+        thread::spawn(move || {
+            let _ = sender.send(update::newer());
+            wake();
+        });
+        self.newer = Some(receiver);
+    }
+
     fn list_themes(&mut self) {
         let entry = |theme: Theme| ThemeEntry {
             imported: ![theme::DARK, theme::LIGHT].contains(&theme.name.as_str()),
@@ -633,9 +669,10 @@ impl State {
             if let Some(theme) = self.store.get(&name) {
                 self.draw_with(theme);
             }
+            let undo = (old != name).then(|| (strings.undo.into(), BannerAction::UndoTheme));
             self.ui.show_banner(Banner {
                 text: strings.theme_applied.replace("{}", &name),
-                button: (old != name).then(|| (strings.undo.into(), BannerAction::UndoTheme)),
+                buttons: undo.into_iter().collect(),
                 kind: BannerKind::Info,
             });
             self.replaced_theme = Some(old);
@@ -741,6 +778,8 @@ impl State {
                 self.redraw = true;
             }
             UiAction::Banner(BannerAction::RestartShell) => self.restart_tab(),
+            UiAction::Banner(BannerAction::Update) => self.effects.push_back(Effect::Update),
+            UiAction::Banner(BannerAction::Dismiss) => {}
             UiAction::Banner(BannerAction::UndoTheme) => {
                 if let Some(theme) = self.replaced_theme.take() {
                     self.change(Settings {
@@ -915,6 +954,11 @@ impl State {
             self.scene.fonts = fonts;
             self.redraw = true;
         }
+        let newer = self.newer.as_ref().and_then(|newer| newer.try_recv().ok());
+        if let Some(version) = newer.flatten() {
+            let text = self.scene.strings().update_ready;
+            self.offer_update(text.replace("{}", &version));
+        }
     }
 
     fn on_event(&mut self, index: usize, event: SessionEvent) {
@@ -967,6 +1011,10 @@ impl State {
         if due(self.save_at) {
             self.save();
         }
+        if due(self.update_at) {
+            self.update_at = Some(now + NEXT_UPDATE);
+            self.look_for_update();
+        }
         self.drag_on(now);
         self.report_motion(now);
         let composition = self.composition.as_ref().and_then(Composition::wake_at);
@@ -1014,6 +1062,7 @@ impl State {
         let always = [
             self.more_output.then_some(now),
             self.save_at,
+            self.update_at,
             self.pointer.drag_at,
             self.pointer.motion_at,
         ];

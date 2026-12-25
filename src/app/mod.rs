@@ -13,6 +13,7 @@ mod input;
 mod shells;
 mod state;
 mod system;
+mod update;
 mod window;
 
 pub use args::Args;
@@ -45,7 +46,7 @@ use windows::{
         System::{
             Diagnostics::Debug::MessageBeep,
             Ole::OleInitialize,
-            Threading::{CreateEventW, SetEvent},
+            Threading::{CreateEventW, CreateMutexW, SetEvent},
         },
         UI::{
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
@@ -81,6 +82,9 @@ pub struct App {
 
 /// Runs one window until it closes.
 pub fn run(args: Args) -> io::Result<()> {
+    // The installer looks for this name, so that it never closes a moa in use. Windows takes the
+    // mutex away when moa ends.
+    unsafe { CreateMutexW(None, false, w!("moa-is-running"))? };
     let app = App::open(args, window::start_mode())?;
     while app.step(None) {}
     Ok(())
@@ -279,6 +283,7 @@ impl App {
                 };
                 let _ = unsafe { FlashWindowEx(&flash) };
             }
+            Effect::Update => self.update(),
         }
     }
 
@@ -350,6 +355,14 @@ impl App {
     }
 
     fn close_window(&self) {
+        if self.may_close_window() {
+            self.finish_composition();
+            let _ = unsafe { DestroyWindow(self.window) };
+        }
+    }
+
+    /// Asks when a program is running.
+    fn may_close_window(&self) -> bool {
         let busy = {
             let state = self.state.borrow();
             state.scene.settings.confirm_close
@@ -358,14 +371,28 @@ impl App {
                     .iter()
                     .any(|tab| tab.session.has_running_program())
         };
-        if busy {
-            let strings = self.state.borrow().scene.strings();
-            if !self.ask_to_close(strings.ask_close_window) {
-                return;
-            }
+        let strings = self.state.borrow().scene.strings();
+        !busy || self.ask_to_close(strings.ask_close_window)
+    }
+
+    /// Closes this window, because Windows does not replace a running program.
+    fn update(&self) {
+        let strings = self.state.borrow().scene.strings();
+        if window::others_open(self.window) {
+            let text = strings.update_alone.into();
+            self.state.borrow_mut().offer_update(text);
+            return;
         }
-        self.finish_composition();
-        let _ = unsafe { DestroyWindow(self.window) };
+        if !self.may_close_window() {
+            return;
+        }
+        match update::start(&self.config_dir) {
+            Ok(()) => {
+                self.finish_composition();
+                let _ = unsafe { DestroyWindow(self.window) };
+            }
+            Err(error) => self.state.borrow_mut().problem(error.to_string()),
+        }
     }
 
     fn terminal_menu(&self) {

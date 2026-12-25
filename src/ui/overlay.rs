@@ -45,20 +45,26 @@ pub fn paint_thumb(canvas: &mut Canvas, id: Id, rect: RectF, held: bool) {
 pub struct BannerLayout {
     pub frame: RectF,
     text: RectF,
-    pub button: Option<RectF>,
+    pub buttons: Vec<RectF>,
 }
 
 impl BannerLayout {
     /// `area` is the part of the window the banner may cover.
     pub fn new(text: &Text, banner: &Banner, area: RectF) -> Self {
-        let button = banner.button.as_ref().map_or(0.0, |(label, _)| {
-            text.width(label, Type::SmallStrong) + 24.0
-        });
+        let widths = banner
+            .buttons
+            .iter()
+            .map(|(label, _)| text.width(label, Type::SmallStrong) + 24.0);
+        let widths: Vec<f32> = widths.collect();
         let icon = match banner.kind {
-            BannerKind::Info => 0.0,
+            BannerKind::Info | BannerKind::Question => 0.0,
             BannerKind::Problem => BANNER_ICON,
         };
-        let right = if button > 0.0 { button + 14.0 } else { 16.0 };
+        let right = if widths.is_empty() {
+            16.0
+        } else {
+            widths.iter().map(|width| width + 6.0).sum::<f32>() + 8.0
+        };
         let around = 16.0 + icon + right;
         let widest = BANNER_MAX.min(area.width - 2.0 * BANNER_MARGIN) - around;
         let width = text.width(&banner.text, Type::Body).min(widest);
@@ -74,16 +80,16 @@ impl BannerLayout {
             size.width,
             size.height,
         );
-        let button_rect = RectF::new(
-            frame.right() - 6.0 - button,
-            frame.center().1 - 14.0,
-            button,
-            28.0,
-        );
+        let mut x = frame.right() - right + 8.0;
+        let buttons = widths.into_iter().map(|width| {
+            let rect = RectF::new(x, frame.center().1 - 14.0, width, 28.0);
+            x += width + 6.0;
+            rect
+        });
         Self {
             frame,
             text: RectF::new(frame.x + 16.0 + icon, frame.y + 11.0, width, height),
-            button: (button > 0.0).then_some(button_rect),
+            buttons: buttons.collect(),
         }
     }
 
@@ -95,8 +101,9 @@ impl BannerLayout {
             canvas.icon(Icon::Alert, center, colors.link)?;
         }
         canvas.write_wrapped(&banner.text, Type::Body, self.text, colors.text)?;
-        if let (Some(rect), Some((label, _))) = (self.button, &banner.button) {
-            let hover = canvas.hovered(Id::BannerButton, 0);
+        let buttons = self.buttons.iter().zip(&banner.buttons);
+        for (index, (&rect, (label, _))) in buttons.enumerate() {
+            let hover = canvas.hovered(Id::BannerButton(index), 0);
             canvas.fill(rect, 6.0, colors.control.mix(colors.control_hover, hover));
             if colors.outlined {
                 canvas.outline(rect, 6.0, colors.hairline, 1.0);

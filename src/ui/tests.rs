@@ -249,6 +249,7 @@ fn the_terminal_page_works_without_a_pointer() {
     app.keys(&[VK_TAB, VK_RETURN]); // ask before pasting
     app.keys(&[VK_TAB, VK_LEFT]); // restore window
     app.keys(&[VK_TAB, VK_SPACE]); // ask before closing
+    app.keys(&[VK_TAB, VK_SPACE]); // look for new versions
     let expected = Settings {
         shell: Some("cmd.exe".into()),
         scrollback_lines: 21_000,
@@ -258,6 +259,7 @@ fn the_terminal_page_works_without_a_pointer() {
         confirm_multiline_paste: false,
         restore_window: false,
         confirm_close: false,
+        check_updates: false,
         ..Default::default()
     };
     assert_eq!(app.state.settings, expected);
@@ -619,7 +621,7 @@ fn a_banner_leaves_after_six_seconds_unless_the_pointer_is_on_it() {
     let mut app = App::new();
     let banner = Banner {
         text: "Theme applied".into(),
-        button: Some(("Undo".into(), BannerAction::UndoTheme)),
+        buttons: vec![("Undo".into(), BannerAction::UndoTheme)],
         kind: BannerKind::Info,
     };
     let start = Instant::now();
@@ -644,9 +646,69 @@ fn a_banner_leaves_after_six_seconds_unless_the_pointer_is_on_it() {
 
     app.ui.show_banner(banner);
     let layout = app.ui.banner_layout(&app.state.model()).unwrap();
-    app.click(layout.button.unwrap().center());
+    app.click(layout.buttons[0].center());
     let undo = UiAction::Banner(BannerAction::UndoTheme);
     assert_eq!(app.actions, [undo]);
+}
+
+fn update_question() -> Banner {
+    Banner {
+        text: "moa 0.2.0 is available. Updating restarts moa.".into(),
+        buttons: vec![
+            ("Later".into(), BannerAction::Dismiss),
+            ("Update".into(), BannerAction::Update),
+        ],
+        kind: BannerKind::Question,
+    }
+}
+
+#[test]
+fn a_question_waits_for_its_answer() {
+    let gfx = gfx();
+    for (index, answer) in [BannerAction::Dismiss, BannerAction::Update]
+        .into_iter()
+        .enumerate()
+    {
+        let mut app = App::new();
+        let start = Instant::now();
+        app.ui.show_banner(update_question());
+        app.paint(&gfx, start);
+        app.paint(&gfx, start + millis(200));
+        assert!(!app.paint(&gfx, start + millis(3_600_000)));
+        assert_eq!(app.ui.wake_at(), None);
+
+        let layout = app.ui.banner_layout(&app.state.model()).unwrap();
+        app.click(layout.buttons[index].center());
+        assert_eq!(app.actions, [UiAction::Banner(answer)]);
+        app.paint(&gfx, start + millis(3_600_010));
+        app.paint(&gfx, start + millis(3_600_500));
+        assert!(app.ui.banner_layout(&app.state.model()).is_none());
+    }
+}
+
+#[test]
+fn a_question_comes_back_after_another_banner() {
+    let gfx = gfx();
+    let mut app = App::new();
+    let start = Instant::now();
+    let shown = |app: &App| Some(app.ui.banner.as_ref()?.banner.text.clone());
+    app.ui.show_banner(update_question());
+    app.paint(&gfx, start);
+    for text in ["First", "Second"] {
+        app.ui.show_banner(Banner {
+            text: text.into(),
+            buttons: Vec::new(),
+            kind: BannerKind::Problem,
+        });
+        assert_eq!(shown(&app).as_deref(), Some(text));
+    }
+    app.paint(&gfx, start + millis(10));
+    app.paint(&gfx, start + millis(6_100));
+    // Nothing else asks for the frame that shows the question again.
+    assert!(app.paint(&gfx, start + millis(6_500)));
+    assert_eq!(shown(&app), Some(update_question().text));
+    assert!(app.paint(&gfx, start + millis(6_510)));
+    assert!(!app.paint(&gfx, start + millis(6_800)));
 }
 
 #[test]
@@ -756,7 +818,10 @@ fn nothing_overlaps_at_any_size() {
             app.ui.show_banner(Banner {
                 text: "A rather long message that needs more than one line in a small window"
                     .into(),
-                button: Some(("Start again".into(), BannerAction::RestartShell)),
+                buttons: vec![
+                    ("Start again".into(), BannerAction::RestartShell),
+                    ("Later".into(), BannerAction::Dismiss),
+                ],
                 kind: BannerKind::Problem,
             });
             let model = app.state.model();
@@ -779,6 +844,10 @@ fn nothing_overlaps_at_any_size() {
             assert!(layout.viewport.height >= 44.0, "{what}");
             let banner = app.ui.banner_layout(&model).unwrap();
             assert!(inside(banner.frame, below), "{what}");
+            for button in &banner.buttons {
+                assert!(inside(*button, banner.frame), "{what}");
+            }
+            assert!(!banner.buttons[0].overlaps(banner.buttons[1]), "{what}");
             let covers_all = layout.frame.width > width - 20.0;
             if !covers_all && layout.frame.x > 300.0 {
                 assert!(!banner.frame.overlaps(layout.frame), "{what}");
