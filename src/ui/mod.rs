@@ -431,6 +431,16 @@ impl Ui {
         });
     }
 
+    /// Takes back a banner whose button makes no sense any more.
+    pub fn withdraw_banner(&mut self, action: BannerAction) {
+        if let Some(shown) = &mut self.banner
+            && let Some((_, offered)) = &shown.banner.button
+            && *offered == action
+        {
+            shown.leaving = true;
+        }
+    }
+
     pub fn set_scroll(&mut self, scrollbar: Scrollbar) {
         let below = |bar: Scrollbar| bar.total.saturating_sub(bar.offset + bar.len);
         // New output at the bottom changes the offset, new output below the view the distance

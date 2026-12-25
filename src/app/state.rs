@@ -422,7 +422,9 @@ impl State {
 
     pub fn restart_tab(&mut self) {
         let index = self.scene.active;
-        let Some(options) = self.tabs.get(index).map(|tab| tab.options.clone()) else {
+        // Never ends a program that still runs.
+        let gone = self.tabs.get(index).filter(|tab| tab.exit_code.is_some());
+        let Some(options) = gone.map(|tab| tab.options.clone()) else {
             return;
         };
         match self.spawn(options) {
@@ -475,6 +477,8 @@ impl State {
         if let Some(graphics) = &mut self.graphics {
             graphics.painter.invalidate();
         }
+        // It was about the program shown until now.
+        self.ui.withdraw_banner(BannerAction::RestartShell);
         self.tell_exit();
         self.touch();
         self.effects.push_back(Effect::Frame);

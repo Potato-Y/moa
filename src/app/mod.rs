@@ -571,6 +571,23 @@ mod tests {
     }
 
     #[test]
+    fn a_restart_needs_a_program_that_ended() {
+        let (app, folder) = open("restart");
+        let id = || app.state.borrow().tabs[0].id;
+        let running = id();
+        app.state.borrow_mut().restart_tab();
+        assert_eq!(id(), running);
+
+        app.state.borrow_mut().text("exit 3\r");
+        step_until(&app, "the end", || {
+            app.state.borrow().tabs[0].exit_code == Some(3)
+        });
+        app.state.borrow_mut().restart_tab();
+        assert_ne!(id(), running);
+        close(&app, folder);
+    }
+
+    #[test]
     fn every_size_uses_the_whole_window() {
         // Maximizing activates a window, so this happens where nobody works.
         let desktop = unsafe {
