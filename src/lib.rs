@@ -7,3 +7,4 @@ pub mod theme;
 pub mod pty;
 pub mod session;
 pub mod vt;
+pub mod render;
