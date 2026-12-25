@@ -5,6 +5,7 @@ use super::{
     Id, Page, RectF, Response, SizeF, UiAction, UiModel,
     draw::{Canvas, Icon, Text, Type},
     fields::{Control, Field, LOOK, TERMINAL},
+    search::Search,
     strings::{Strings, strings},
     widgets::{BLEED, BUTTON, Item, Kind, ROW, ShortcutParts, TALL_ROW, remove_button, stacked},
 };
@@ -29,6 +30,8 @@ const GROUP_GAP: f32 = 17.0;
 const BIG_STEP: i32 = 10;
 /// Modifiers a finger holds down, unlike Caps Lock.
 const HELD: u16 = Mods::SHIFT | Mods::CTRL | Mods::ALT | Mods::SUPER;
+/// A list with more themes than this gets a hint that it can be searched.
+const MANY_THEMES: usize = 8;
 
 const PAGES: [Page; 4] = [Page::Theme, Page::Look, Page::Terminal, Page::Shortcuts];
 
@@ -70,6 +73,9 @@ pub struct Panel {
     reveal: bool,
     /// The name of the theme that is shown but not saved. Lives while a theme has the focus.
     preview: Option<String>,
+    /// Only on the theme page. It outlives closing until the panel opens again, so the list does not
+    /// change while the panel slides away.
+    search: Search,
     recording: Option<Recording>,
     /// The row that got a new shortcut, and the action that lost it.
     taken: Option<(usize, Action)>,
@@ -146,13 +152,28 @@ impl Layout {
     /// one, followed by the button in that row.
     fn stops(&self, focus: Option<Id>) -> Vec<Id> {
         let current = focus
-            .filter(|id| self.item(*id).is_some())
-            .and_then(row_of)
+            .and_then(|id| self.row_near(id))
             .or_else(|| self.chosen_row());
         self.items()
             .filter_map(|item| item.id)
             .filter(|id| row_of(*id).is_none_or(|row| Some(row) == current))
             .collect()
+    }
+
+    /// The row `id` is or belongs to. After a theme is removed, the next one that is shown, or the
+    /// last one.
+    fn row_near(&self, id: Id) -> Option<Id> {
+        let row = row_of(id)?;
+        let Id::Theme(index) = row else {
+            return self.item(id).and(Some(row));
+        };
+        let mut themes = self
+            .content
+            .iter()
+            .filter_map(|item| item.id)
+            .filter(|id| matches!(id, Id::Theme(_)));
+        let next = |id: &Id| matches!(id, Id::Theme(shown) if *shown >= index);
+        themes.clone().find(next).or_else(|| themes.next_back())
     }
 
     fn chosen_row(&self) -> Option<Id> {
@@ -236,6 +257,7 @@ impl Panel {
             scroll: 0.0,
             reveal: false,
             preview: None,
+            search: Search::default(),
             recording: None,
             taken: None,
         }
@@ -243,6 +265,10 @@ impl Panel {
 
     pub fn page(&self) -> Page {
         self.view.page()
+    }
+
+    pub fn searching(&self) -> bool {
+        !self.search.0.is_empty()
     }
 
     /// Tells the pages and lists apart.
@@ -270,6 +296,7 @@ impl Panel {
 
     fn go(&mut self, view: View, out: &mut Response) {
         self.view = view;
+        self.search = Search::default();
         self.recording = None;
         self.taken = None;
         self.scroll = 0.0;
@@ -293,7 +320,8 @@ impl Panel {
     /// The item that has the focus now.
     fn focused(&self, layout: &Layout) -> Option<Id> {
         let stops = layout.stops(self.focus);
-        let content = |id: &&Id| !matches!(id, Id::Back | Id::ClosePanel | Id::Pages);
+        let content =
+            |id: &&Id| !matches!(id, Id::Back | Id::ClosePanel | Id::Pages | Id::ClearSearch);
         self.focus
             .filter(|id| stops.contains(id))
             .or_else(|| stops.iter().find(content).copied())
@@ -353,7 +381,24 @@ impl Panel {
             View::Fonts => strings.font,
             View::Shells => strings.shell,
         };
-        header.push(None, title, Kind::Title(name));
+        if self.searching() {
+            let field = RectF::new(title.x, close.y, title.width, close.height);
+            let kind = Kind::Search {
+                text: self.search.0.clone(),
+                typing: matches!(self.focus, Some(Id::Theme(_) | Id::NoTheme)),
+            };
+            header.push(None, field, kind);
+            let (_, clear) = field.split_right(close.width);
+            header.push(Id::ClearSearch, clear, Kind::Icon(Icon::Close));
+        } else {
+            if self.view == View::Page(Page::Theme) && model.themes.len() > MANY_THEMES {
+                let hint = strings.type_to_search;
+                let rest;
+                (title, rest) = title.split_right(text.width(hint, Type::Small));
+                header.push(None, rest, Kind::Hint(hint));
+            }
+            header.push(None, title, Kind::Title(name));
+        }
         header.push(Id::ClosePanel, close, Kind::Icon(Icon::Close));
         header.y = frame.y + HEADER;
         if let View::Page(page) = self.view {
@@ -415,7 +460,8 @@ impl Panel {
     ) {
         match self.view {
             View::Page(Page::Theme) => {
-                for (index, entry) in model.themes.iter().enumerate() {
+                let themes = model.themes.iter().enumerate();
+                for (index, entry) in themes.filter(|(_, entry)| self.search.finds(entry)) {
                     let id = Id::Theme(index);
                     let rect = column.row(ROW);
                     let shows_button = [hover, self.focus]
@@ -435,6 +481,10 @@ impl Panel {
                         let icon = Kind::Icon(Icon::Close);
                         column.push(Id::RemoveTheme(index), button, icon);
                     }
+                }
+                if column.items.is_empty() {
+                    let rect = column.row(ROW);
+                    column.push(Id::NoTheme, rect, Kind::Empty(strings.no_theme));
                 }
             }
             View::Page(Page::Look) => fill_fields(column, &LOOK, model, strings),
@@ -566,6 +616,10 @@ impl Panel {
     /// The pointer was pressed on `id`, which takes the focus.
     pub fn press(&mut self, id: Id, out: &mut Response) {
         self.ring = false;
+        // Clearing the search must not end the preview of what it found.
+        if id == Id::ClearSearch && matches!(self.focus, Some(Id::Theme(_))) {
+            return;
+        }
         let row = match id {
             Id::Shortcut(row) => Some(row),
             _ => None,
@@ -589,6 +643,7 @@ impl Panel {
             Id::ClosePanel => self.close(out),
             Id::Back => self.back(out),
             Id::Pages => self.go(View::Page(PAGES[usize::from(part)]), out),
+            Id::ClearSearch => self.clear_search(),
             Id::Theme(index) => {
                 change(model, out, |settings| {
                     settings.theme = model.themes[index].theme.name.clone();
@@ -684,7 +739,10 @@ impl Panel {
         }
         let shift = mods.has(Mods::SHIFT);
         let plain = mods.0 & (HELD & !Mods::SHIFT) == 0;
-        if plain && (!shift || key == VK_TAB) && self.navigate(key, shift, layout, model, out) {
+        let done = plain
+            && (self.type_name(key, layout, model, out)
+                || (!shift || key == VK_TAB) && self.navigate(key, shift, layout, model, out));
+        if done {
             self.ring = true;
             self.reveal = true;
             return;
@@ -727,6 +785,42 @@ impl Panel {
         }
     }
 
+    /// Typing in the list of themes finds one by its name. False for keys that do not.
+    fn type_name(
+        &mut self,
+        key: VIRTUAL_KEY,
+        layout: &Layout,
+        model: &UiModel,
+        out: &mut Response,
+    ) -> bool {
+        let focus = self.focused(layout);
+        if !matches!(focus, Some(Id::Theme(_) | Id::NoTheme)) || !self.search.key(key) {
+            return false;
+        }
+        // While nothing is found, the last theme stays the current one.
+        if focus != Some(Id::NoTheme) {
+            self.focus = focus;
+        }
+        let current = match self.focus {
+            Some(Id::Theme(index)) => Some(index),
+            _ => (0..model.themes.len()).find(|index| is_chosen(model, *index)),
+        };
+        let found = |index: &usize| self.search.finds(&model.themes[*index]);
+        let found: Vec<usize> = (0..model.themes.len()).filter(found).collect();
+        if let Some(first) = found.first()
+            && !current.is_some_and(|index| found.contains(&index))
+        {
+            self.focus = Some(Id::Theme(*first));
+            self.try_theme(*first, model, out);
+        }
+        true
+    }
+
+    fn clear_search(&mut self) {
+        self.search = Search::default();
+        self.reveal = true;
+    }
+
     /// False for keys that mean nothing here.
     fn navigate(
         &mut self,
@@ -740,6 +834,7 @@ impl Panel {
             return false;
         };
         match key {
+            VK_ESCAPE if self.searching() => self.clear_search(),
             VK_ESCAPE => self.back(out),
             VK_TAB => {
                 let stops = layout.stops(self.focus);
@@ -816,11 +911,16 @@ impl Panel {
         self.focus(Some(next), out);
         self.taken = None;
         if let Id::Theme(index) = next {
-            let name = &model.themes[index].theme.name;
-            if self.preview.as_ref() != Some(name) {
-                self.preview = Some(name.clone());
-                out.actions.push(UiAction::PreviewTheme(name.clone()));
-            }
+            self.try_theme(index, model, out);
+        }
+    }
+
+    /// Shows a theme without saving it.
+    fn try_theme(&mut self, index: usize, model: &UiModel, out: &mut Response) {
+        let name = &model.themes[index].theme.name;
+        if self.preview.as_ref() != Some(name) {
+            self.preview = Some(name.clone());
+            out.actions.push(UiAction::PreviewTheme(name.clone()));
         }
     }
 

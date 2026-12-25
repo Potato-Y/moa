@@ -83,6 +83,38 @@ fn main() -> Result<()> {
             })?;
         }
     }
+    for (look, look_name) in [(Dark, "dark"), (Light, "light")] {
+        for (keys, state) in [
+            (&[VK_M, VK_O][..], "found"),
+            (&[VK_M, VK_I], "tried"),
+            (&[VK_X, VK_Y, VK_Z], "nothing"),
+            (&[], "hint"),
+        ] {
+            for dpi in [96.0, 168.0] {
+                let name = format!("search-{state}-{look_name}-{dpi}");
+                shoot(&name, (640.0, 640.0), dpi, look, &|stage| {
+                    stage.app.korean = (look == Dark) == (dpi == 96.0);
+                    stage.open(Page::Theme);
+                    for key in keys {
+                        stage.press(*key);
+                    }
+                })?;
+            }
+        }
+    }
+    shoot("search-long", (320.0, 480.0), 168.0, Dark, &|stage| {
+        stage.open(Page::Theme);
+        for _ in 0..8 {
+            for key in [VK_L, VK_O, VK_N, VK_G, VK_SPACE] {
+                stage.press(key);
+            }
+        }
+        stage.hover(250.0, 66.0);
+    })?;
+    shoot("search-contrast", wide, 96.0, Contrast, &|stage| {
+        stage.open(Page::Theme);
+        stage.press(VK_M);
+    })?;
     shoot("panel-contrast", wide, 96.0, Contrast, &|stage| {
         stage.open(Page::Terminal);
     })?;

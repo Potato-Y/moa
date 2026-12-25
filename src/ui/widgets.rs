@@ -39,6 +39,14 @@ pub struct Item {
 
 pub enum Kind {
     Title(&'static str),
+    /// Quiet, next to the title.
+    Hint(&'static str),
+    /// The typed name, in place of the title.
+    Search {
+        text: String,
+        /// Keys go here now.
+        typing: bool,
+    },
     Icon(Icon),
     Segments {
         options: Vec<&'static str>,
@@ -55,6 +63,8 @@ pub enum Kind {
         chosen: bool,
         removable: bool,
     },
+    /// In place of an empty list.
+    Empty(&'static str),
     Choice {
         label: String,
         /// Shown in its own font.
@@ -106,7 +116,12 @@ impl Item {
                     .contains(x, y)
                     .then_some(0),
             },
-            Kind::Title(_) | Kind::Linked { .. } | Kind::Line => None,
+            Kind::Title(_)
+            | Kind::Hint(_)
+            | Kind::Search { .. }
+            | Kind::Empty(_)
+            | Kind::Linked { .. }
+            | Kind::Line => None,
             _ => Some(0),
         }
     }
@@ -136,6 +151,15 @@ impl Item {
         match (&self.kind, self.id) {
             (Kind::Title(text), _) => {
                 canvas.write(text, Type::Title, self.rect, Align::Left, colors.text)?;
+            }
+            (Kind::Hint(text), _) => {
+                canvas.write(text, Type::Small, self.rect, Align::Right, colors.quiet)?;
+            }
+            (Kind::Search { text, typing }, _) => {
+                paint_search(canvas, self.rect, text, *typing)?;
+            }
+            (Kind::Empty(text), _) => {
+                canvas.write(text, Type::Body, inner, Align::Left, colors.quiet)?;
             }
             (Kind::Icon(icon), Some(id)) => {
                 canvas.icon_button(id, *icon, self.rect, colors.control_hover, colors.quiet)?;
@@ -229,7 +253,8 @@ impl Item {
             }
             _ => {}
         }
-        if focused {
+        // An empty list has nothing to mark. The caret in the search shows where keys go.
+        if focused && !matches!(self.kind, Kind::Empty(_)) {
             // Rows are clipped at their edge, so the ring stays inside.
             let (rect, radius) = match self.kind {
                 Kind::Segments { .. } | Kind::Button(_) => (self.rect.inset(-3.0, -3.0), 11.0),
@@ -250,6 +275,27 @@ impl Item {
             canvas.fill(self.rect, 8.0, fill);
         }
     }
+}
+
+fn paint_search(canvas: &mut Canvas, field: RectF, text: &str, typing: bool) -> Result<()> {
+    let colors = canvas.colors.clone();
+    canvas.fill(field, 8.0, colors.control);
+    if colors.outlined {
+        canvas.outline(field, 8.0, colors.hairline, 1.0);
+    }
+    let (room, _) = field.inset(BLEED, 0.0).split_right(28.0);
+    canvas.clipped(room, |canvas| {
+        // The end of a long text stays in view.
+        let width = canvas.text.width(text, Type::Body);
+        let end = room.x + width.min(room.width - 3.0);
+        let line = RectF::new(end - width, room.y, width, room.height);
+        canvas.write(text, Type::Body, line, Align::Left, colors.text)?;
+        if typing {
+            let caret = RectF::new(end + 1.0, room.y, 1.5, room.height).middle(16.0);
+            canvas.fill(caret, 0.0, colors.accent);
+        }
+        Ok(())
+    })
 }
 
 fn paint_segments(
