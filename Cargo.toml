@@ -60,3 +60,5 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+# Keeps the folders of whoever builds it out of the program.
+trim-paths = "all"
