@@ -659,7 +659,7 @@ impl App {
         let window = self.window;
         unsafe {
             let style = WINDOW_STYLE(GetWindowLongPtrW(window, GWL_STYLE) as u32);
-            let flags = SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_NOZORDER;
+            let flags = SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_NOZORDER | SWP_NOACTIVATE;
             if let Some(placement) = self.before_full_screen.take() {
                 self.state.borrow_mut().scene.window.full_screen = false;
                 let style = style | WS_OVERLAPPEDWINDOW;

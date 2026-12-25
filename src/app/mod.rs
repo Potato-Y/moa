@@ -493,11 +493,48 @@ fn preview(text: &str) -> String {
 mod tests {
     use super::*;
     use std::fs;
-    use windows::Win32::{
-        Foundation::{POINT, RECT},
-        Graphics::Gdi::ClientToScreen,
-        UI::WindowsAndMessaging::{GetWindowRect, SW_SHOWNOACTIVATE},
+    use windows::{
+        Win32::{
+            Foundation::{GENERIC_ALL, LPARAM, POINT, RECT, WPARAM},
+            Graphics::Gdi::*,
+            System::StationsAndDesktops::*,
+            UI::WindowsAndMessaging::*,
+        },
+        core::w,
     };
+
+    fn open(name: &str) -> (Rc<App>, PathBuf) {
+        let folder = env::temp_dir().join(format!("moa-{name}-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let args = Args {
+            config_dir: Some(folder.clone()),
+            dir: None,
+            command: Some("cmd.exe /k prompt $G".into()),
+        };
+        (App::open(args, SW_SHOWNOACTIVATE).unwrap(), folder)
+    }
+
+    fn close(app: &App, folder: PathBuf) {
+        unsafe { DestroyWindow(app.window()) }.unwrap();
+        while app.step(None) {}
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// The window and its client area on the screen.
+    fn areas(app: &App) -> (RECT, RECT) {
+        let (mut window, mut client, mut corner) =
+            (RECT::default(), RECT::default(), POINT::default());
+        unsafe {
+            GetWindowRect(app.window(), &mut window).unwrap();
+            GetClientRect(app.window(), &mut client).unwrap();
+            let _ = ClientToScreen(app.window(), &mut corner);
+        }
+        client.left += corner.x;
+        client.right += corner.x;
+        client.top += corner.y;
+        client.bottom += corner.y;
+        (window, client)
+    }
 
     fn step_until(app: &App, what: &str, done: impl Fn() -> bool) {
         let started = Instant::now();
@@ -512,14 +549,7 @@ mod tests {
 
     #[test]
     fn the_window_draws_and_goes_on_with_a_new_device() {
-        let folder = env::temp_dir().join(format!("moa-device-{}", std::process::id()));
-        fs::create_dir_all(&folder).unwrap();
-        let args = Args {
-            config_dir: Some(folder.clone()),
-            dir: None,
-            command: Some("cmd.exe /k prompt $G".into()),
-        };
-        let app = App::open(args, SW_SHOWNOACTIVATE).unwrap();
+        let (app, folder) = open("device");
         let prompt = || {
             let lines = app.frame().unwrap().lines;
             lines
@@ -528,15 +558,8 @@ mod tests {
         };
         step_until(&app, "the prompt", prompt);
 
-        let (mut outer, mut inner) = (RECT::default(), POINT::default());
-        unsafe {
-            GetWindowRect(app.window(), &mut outer).unwrap();
-            let _ = ClientToScreen(app.window(), &mut inner);
-        }
-        assert_eq!(
-            inner.y, outer.top,
-            "the bar takes the place of the title bar"
-        );
+        let (window, client) = areas(&app);
+        assert_eq!(client.top, window.top, "the bar replaces the title bar");
 
         let (before, grid) = (app.presented(), app.grid());
         app.state.borrow_mut().lose_graphics();
@@ -544,9 +567,53 @@ mod tests {
         assert_eq!(app.grid(), grid);
         assert!(prompt());
 
-        let _ = unsafe { DestroyWindow(app.window()) };
-        while app.step(None) {}
-        fs::remove_dir_all(folder).unwrap();
+        close(&app, folder);
+    }
+
+    #[test]
+    fn every_size_uses_the_whole_window() {
+        // Maximizing activates a window, so this happens where nobody works.
+        let desktop = unsafe {
+            let name = w!("moa-test");
+            CreateDesktopW(name, None, None, Default::default(), GENERIC_ALL.0, None).unwrap()
+        };
+        unsafe { SetThreadDesktop(desktop) }.unwrap();
+        let (app, folder) = open("sizes");
+        let screen = unsafe {
+            let monitor = MonitorFromWindow(app.window(), MONITOR_DEFAULTTOPRIMARY);
+            let mut info = MONITORINFO {
+                cbSize: size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            assert!(GetMonitorInfoW(monitor, &mut info).as_bool());
+            info
+        };
+        let before = areas(&app);
+
+        let _ = unsafe { ShowWindow(app.window(), SW_MAXIMIZE) };
+        assert_eq!(areas(&app).1, screen.rcWork);
+        let _ = unsafe { ShowWindow(app.window(), SW_RESTORE) };
+        assert_eq!(areas(&app), before);
+
+        app.run(Action::FullScreen);
+        assert_eq!(areas(&app), (screen.rcMonitor, screen.rcMonitor));
+        app.run(Action::FullScreen);
+        assert_eq!(areas(&app), before);
+
+        // A move to a screen at 150 %.
+        let (bar, cell) = (app.state.borrow().bar_height(), app.grid().1);
+        let area = RECT {
+            left: 50,
+            top: 50,
+            right: 950,
+            bottom: 650,
+        };
+        let (dpi, at) = (WPARAM(144 << 16 | 144), LPARAM(&raw const area as isize));
+        unsafe { SendMessageW(app.window(), WM_DPICHANGED, Some(dpi), Some(at)) };
+        assert_eq!(areas(&app).0, area);
+        assert_eq!(app.state.borrow().bar_height(), bar * 3 / 2);
+        assert!(app.grid().1.1 * 10 >= cell.1 * 14);
+        close(&app, folder);
     }
 
     #[test]
