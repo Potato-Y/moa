@@ -184,6 +184,7 @@ constants! {
         RENDER_HOLD = 42,
     }
     GhosttyTerminalData {
+        COLS = 1,
         ACTIVE_SCREEN = 6,
         SCROLLBAR = 9,
         MOUSE_TRACKING = 11,

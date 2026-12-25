@@ -388,6 +388,18 @@ mod terminal {
     }
 
     #[test]
+    fn a_program_cannot_change_the_width() {
+        let (mut terminal, _output) = terminal("\x1b[?40h");
+        for columns in ["\x1b[?3l", "\x1b[?3h"] {
+            terminal.write(columns.as_bytes());
+            assert_eq!(terminal.frame().cols, SIZE.cols);
+            let right = f32::from(SIZE.cols) * SIZE.cell_width as f32 - 1.0;
+            terminal.select_press(right, 5.0, Duration::ZERO);
+            terminal.select_release();
+        }
+    }
+
+    #[test]
     fn motion_is_reported_once_per_cell_or_pixel() {
         let (mut terminal, output) = terminal("\x1b[?1003h\x1b[?1006h");
         let moves = |terminal: &mut Terminal, steps: i32, step: f32| {

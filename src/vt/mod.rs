@@ -186,6 +186,11 @@ impl Terminal {
     /// Feeds program output, then sends the answers it called for.
     pub(crate) fn write(&mut self, data: &[u8]) {
         unsafe { ghostty_terminal_vt_write(self.raw, data.as_ptr(), data.len()) };
+        // Programs can ask for 80 or 132 columns. The window decides, and everything here counts on
+        // the grid having its size.
+        if self.get(GhosttyTerminalData::COLS) != Some(self.size.cols) {
+            self.resize(self.size);
+        }
         self.send_outgoing();
     }
 
