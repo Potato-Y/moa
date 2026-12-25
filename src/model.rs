@@ -188,6 +188,14 @@ pub struct ImagePixels {
     pub rgba: Vec<u8>,
 }
 
+/// Rows of history and screen, and the part of them in view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Scrollbar {
+    pub total: u64,
+    pub offset: u64,
+    pub len: u64,
+}
+
 /// Text an input method is still composing. It is drawn at the cursor and never sent.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Preedit {
