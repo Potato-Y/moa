@@ -38,11 +38,29 @@ OutputBaseFilename=moa-{#Version}-x64-setup
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
 
+[CustomMessages]
+english.OpenInMoa=Open in moa
+korean.OpenInMoa=moa로 열기
+english.AddToFolderMenu=Add "%1" to the right-click menu of folders in File Explorer
+korean.AddToFolderMenu=파일 탐색기에서 폴더의 빈 곳을 우클릭하면 나오는 메뉴에 '%1' 추가
+
+[Tasks]
+Name: "foldermenu"; Description: "{cm:AddToFolderMenu,{cm:OpenInMoa}}"
+
 [Files]
 Source: "..\dist\moa-{#Version}-x64\*"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\moa"; Filename: "{app}\moa.exe"; WorkingDir: "{%USERPROFILE}"
+
+[Registry]
+Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\moa"; ValueType: string; ValueData: "{cm:OpenInMoa}"; Flags: uninsdeletekey; Tasks: foldermenu
+Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\moa"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\moa.exe"; Tasks: foldermenu
+; Without this, moa runs inside the folder, and nobody can rename or delete the folder until moa ends.
+Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\moa"; ValueType: string; ValueName: "NoWorkingDirectory"; Tasks: foldermenu
+; %V is C:\ for a drive. The \. keeps its backslash from escaping the quote.
+Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\moa\command"; ValueType: string; ValueData: """{app}\moa.exe"" --dir ""%V\."""; Tasks: foldermenu
+Root: HKA; Subkey: "Software\Classes\Directory\Background\shell\moa"; Flags: deletekey; Tasks: not foldermenu
 
 [Run]
 Filename: "{app}\moa.exe"; Description: "{cm:LaunchProgram,moa}"; WorkingDir: "{%USERPROFILE}"; Flags: nowait postinstall skipifsilent
