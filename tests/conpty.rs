@@ -334,6 +334,22 @@ fn a_shell_with_a_program_is_noticed() {
 }
 
 #[test]
+fn git_bash_is_busy_only_with_a_program() {
+    let bash = r"C:\Program Files\Git\bin\bash.exe";
+    if !Path::new(bash).exists() {
+        eprintln!("skipped: no Git Bash on this machine");
+        return;
+    }
+    let mut running = Running::start(format!("\"{bash}\" --login -i"), &[]);
+    running.until_text("$");
+    running.until("an idle shell", |running| {
+        !running.session.has_running_program()
+    });
+    running.session.commit_text("sleep 60\r");
+    running.until("a program", |running| running.session.has_running_program());
+}
+
+#[test]
 fn dropping_a_busy_session_is_quick_and_complete() {
     let mut running = Running::child("flood");
     running.until("a process id", |running| {

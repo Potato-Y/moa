@@ -11,7 +11,7 @@ use std::{
     io::{self, Read, Write},
     mem,
     os::windows::{
-        ffi::OsStrExt,
+        ffi::{OsStrExt, OsStringExt},
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
     path::{Path, PathBuf},
@@ -41,9 +41,10 @@ use windows::{
                 CREATE_UNICODE_ENVIRONMENT, CreateEventW, CreateProcessW,
                 DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess,
                 INFINITE, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
-                PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, STARTF_USESTDHANDLES,
-                STARTUPINFOEXW, SetEvent, TerminateProcess, UpdateProcThreadAttribute,
-                WaitForMultipleObjects, WaitForSingleObject,
+                OpenProcess, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION,
+                PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+                STARTF_USESTDHANDLES, STARTUPINFOEXW, SetEvent, TerminateProcess,
+                UpdateProcThreadAttribute, WaitForMultipleObjects, WaitForSingleObject,
             },
         },
     },
@@ -188,22 +189,54 @@ impl Pty {
     }
 
     pub fn has_child_process(&self) -> bool {
-        let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
-            return false;
-        };
-        let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot.0) };
-        let mut entry = PROCESSENTRY32W {
-            dwSize: size_of::<PROCESSENTRY32W>() as u32,
-            ..Default::default()
-        };
-        let mut found = unsafe { Process32FirstW(handle(&snapshot), &mut entry) };
-        while found.is_ok() {
-            if entry.th32ParentProcessID == self.process_id {
-                return true;
-            }
-            found = unsafe { Process32NextW(handle(&snapshot), &mut entry) };
+        match children(self.process_id)[..] {
+            [] => false,
+            [only] if is_launcher(self.process_id, only) => !children(only).is_empty(),
+            _ => true,
         }
-        false
+    }
+}
+
+fn children(parent: u32) -> Vec<u32> {
+    let mut children = Vec::new();
+    let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return children;
+    };
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot.0) };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    let mut found = unsafe { Process32FirstW(handle(&snapshot), &mut entry) };
+    while found.is_ok() {
+        if entry.th32ParentProcessID == parent {
+            children.push(entry.th32ProcessID);
+        }
+        found = unsafe { Process32NextW(handle(&snapshot), &mut entry) };
+    }
+    children
+}
+
+/// True for a program that only starts the real one, which has its name and another folder, like
+/// `bin\bash.exe` of Git.
+fn is_launcher(process: u32, child: u32) -> bool {
+    let (Some(process), Some(child)) = (image(process), image(child)) else {
+        return false;
+    };
+    let same = |a: &OsStr, b: &OsStr| a.eq_ignore_ascii_case(b);
+    let names = process.file_name().zip(child.file_name());
+    names.is_some_and(|(a, b)| same(a, b)) && !same(process.as_os_str(), child.as_os_str())
+}
+
+fn image(process: u32) -> Option<PathBuf> {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process).ok()?;
+        let process = OwnedHandle::from_raw_handle(process.0);
+        let mut path = [0; 1024];
+        let mut len = path.len() as u32;
+        let text = PWSTR(path.as_mut_ptr());
+        QueryFullProcessImageNameW(handle(&process), PROCESS_NAME_WIN32, text, &mut len).ok()?;
+        Some(OsString::from_wide(&path[..len as usize]).into())
     }
 }
 
