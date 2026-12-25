@@ -1,4 +1,5 @@
-# Builds dist\moa-<version>-x64.zip, a folder that runs without installation.
+# Builds dist\moa-<version>-x64.zip, a folder that runs without installation, and
+# dist\moa-<version>-x64-setup.exe, which installs the same files.
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot)
 
@@ -14,6 +15,8 @@ cargo build --release --locked --bin moa
 if ($LASTEXITCODE) { throw 'cargo build failed' }
 
 $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+$built = (Get-Item target\release\moa.exe).VersionInfo.ProductVersion
+if ($built -ne $version) { throw "assets\moa.rc says $built, Cargo.toml says $version" }
 $name = "moa-$version-x64"
 $folder = "dist\$name"
 if (Test-Path $folder) { Remove-Item $folder -Recurse -Force }
@@ -28,6 +31,15 @@ Copy-Item -Destination $folder -Path @(
 )
 
 Compress-Archive -Path $folder -DestinationPath "$folder.zip" -Force
-$hash = (Get-FileHash "$folder.zip" -Algorithm SHA256).Hash.ToLower()
-Write-Output "$folder.zip"
-Write-Output "SHA-256 $hash"
+
+$places = @("${env:ProgramFiles(x86)}\Inno Setup 6", "$env:LOCALAPPDATA\Programs\Inno Setup 6")
+$compiler = Get-Command (@('ISCC.exe') + $places.ForEach({ "$_\ISCC.exe" })) -ErrorAction Ignore |
+    Select-Object -First 1
+if (-not $compiler) { throw 'Install Inno Setup 6 first: winget install JRSoftware.InnoSetup' }
+& $compiler /Qp "/DVersion=$version" scripts\installer.iss
+if ($LASTEXITCODE) { throw 'Inno Setup failed' }
+
+foreach ($file in "$folder.zip", "$folder-setup.exe") {
+    Write-Output $file
+    Write-Output "SHA-256 $((Get-FileHash $file -Algorithm SHA256).Hash.ToLower())"
+}
