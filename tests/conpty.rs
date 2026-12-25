@@ -347,6 +347,12 @@ fn git_bash_is_busy_only_with_a_program() {
     });
     running.session.commit_text("sleep 60\r");
     running.until("a program", |running| running.session.has_running_program());
+    // A program that is just starting can miss the end of its console, and the other tests would
+    // find it.
+    running.session.commit_text("\x03");
+    running.until("an idle shell", |running| {
+        !running.session.has_running_program()
+    });
 }
 
 #[test]
@@ -366,8 +372,9 @@ fn dropping_a_busy_session_is_quick_and_complete() {
     assert!(took < Duration::from_millis(50), "{took:?}");
 
     let started = Instant::now();
-    while is_running(child) || has_children() {
-        assert!(started.elapsed() < Duration::from_secs(20));
+    while is_running(child) || !children().is_empty() {
+        let late = started.elapsed() > Duration::from_secs(20);
+        assert!(!late, "{child} or {:?}", children());
         std::thread::sleep(Duration::from_millis(20));
     }
     eprintln!("drop took {took:?}, all gone after {:?}", started.elapsed());
@@ -379,8 +386,9 @@ fn a_shell_closed_while_it_starts_does_not_stay() {
         let Running { session, _turn, .. } = Running::start("cmd.exe".into(), &[]);
         session.close().unwrap().join().unwrap();
         let closed = Instant::now();
-        while has_children() {
-            assert!(closed.elapsed() < Duration::from_secs(5));
+        while !children().is_empty() {
+            let late = closed.elapsed() > Duration::from_secs(5);
+            assert!(!late, "{:?}", children());
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -394,17 +402,21 @@ fn is_running(process: u32) -> bool {
     }
 }
 
-fn has_children() -> bool {
+/// Names and process ids.
+fn children() -> Vec<(String, u32)> {
     unsafe {
         let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).unwrap();
         let mut entry = PROCESSENTRY32W {
             dwSize: size_of::<PROCESSENTRY32W>() as u32,
             ..Default::default()
         };
-        let mut found = false;
+        let mut found = Vec::new();
         let mut next = Process32FirstW(snapshot, &mut entry);
         while next.is_ok() {
-            found |= entry.th32ParentProcessID == GetCurrentProcessId();
+            if entry.th32ParentProcessID == GetCurrentProcessId() {
+                let name = String::from_utf16_lossy(&entry.szExeFile);
+                found.push((name.trim_end_matches('\0').into(), entry.th32ProcessID));
+            }
             next = Process32NextW(snapshot, &mut entry);
         }
         CloseHandle(snapshot).unwrap();
