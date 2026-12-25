@@ -9,7 +9,7 @@ mod fields;
 mod motion;
 mod overlay;
 mod panel;
-mod strings;
+pub(crate) mod strings;
 #[cfg(test)]
 mod tests;
 mod titlebar;
@@ -25,7 +25,8 @@ use draw::{Canvas, Text};
 use fields::Field;
 use motion::Motion;
 use overlay::{BannerLayout, Tip, paint_drop_hint, paint_thumb, thumb, thumb_share};
-use panel::{Layout, Panel, chord_text};
+pub(crate) use panel::chord_text;
+use panel::{Layout, Panel};
 use std::time::{Duration, Instant};
 use strings::strings;
 use titlebar::{Growing, TitleBar};

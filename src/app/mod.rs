@@ -1,0 +1,486 @@
+//! The window, the loop, and everything that connects sessions, renderer, and interface.
+//!
+//! Windows calls the window procedure back from inside many of its functions. [`State`] never
+//! calls such a function. It leaves an [`Effect`], which [`App`] carries out while nothing is
+//! borrowed.
+
+mod args;
+mod clipboard;
+mod dialogs;
+mod drop;
+mod ime;
+mod input;
+mod shells;
+mod state;
+mod system;
+mod window;
+
+pub use args::Args;
+pub use dialogs::last_words;
+pub use system::korean;
+
+use crate::{
+    keys::Action,
+    model::{Frame, PixelRect},
+    settings::Settings,
+    ui::{DropHint, chord_text},
+};
+use dialogs::MenuItem;
+use state::{Effect, State};
+use std::{
+    cell::{Cell, RefCell},
+    env, io,
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    path::{Path, PathBuf},
+    process::Command,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use windows::{
+    Win32::{
+        Foundation::{HANDLE, HWND, POINT},
+        Graphics::Gdi::ClientToScreen,
+        System::{
+            Diagnostics::Debug::MessageBeep,
+            Ole::OleInitialize,
+            Threading::{CreateEventW, SetEvent},
+        },
+        UI::{
+            HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
+            Shell::ShellExecuteW,
+            WindowsAndMessaging::{
+                DestroyWindow, DispatchMessageW, FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO,
+                FlashWindowEx, GetCursorPos, MB_OK, MSG, MWMO_INPUTAVAILABLE,
+                MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW, QS_ALLINPUT, SHOW_WINDOW_CMD,
+                SW_SHOWNORMAL, TranslateMessage, WINDOWPLACEMENT, WM_QUIT,
+            },
+        },
+    },
+    core::w,
+};
+
+const THEME_SITE: windows::core::PCWSTR = w!("https://iterm2colorschemes.com");
+
+/// One window. Lives on the thread that made it.
+pub struct App {
+    window: HWND,
+    wake: Arc<OwnedHandle>,
+    state: RefCell<State>,
+    config_dir: PathBuf,
+    /// Where to go back to from full screen.
+    before_full_screen: Cell<Option<WINDOWPLACEMENT>>,
+    input_method_off: Cell<bool>,
+    /// Where the candidate window was last told to stay clear of.
+    candidates: Cell<Option<PixelRect>>,
+}
+
+/// Runs one window until it closes.
+pub fn run(args: Args) -> io::Result<()> {
+    let app = App::open(args, window::start_mode())?;
+    while app.step(None) {}
+    Ok(())
+}
+
+impl App {
+    /// Opens the window with its first tab.
+    pub fn open(args: Args, show: SHOW_WINDOW_CMD) -> io::Result<Rc<Self>> {
+        unsafe {
+            // The manifest of moa.exe says the same. Programs without it can open windows too.
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            OleInitialize(None)?;
+        }
+        system::follow_dark_menus();
+        let config_dir = args.config_dir.unwrap_or_else(|| {
+            let roaming = env::var_os("APPDATA").unwrap_or_default();
+            Path::new(&roaming).join("moa")
+        });
+        let settings = Settings::load(&config_dir);
+        let placement = settings.window.filter(|_| settings.restore_window);
+        let window = window::create(placement)?;
+
+        let wake = unsafe { CreateEventW(None, false, false, None)? };
+        let wake = Arc::new(unsafe { OwnedHandle::from_raw_handle(wake.0) });
+        let signal = {
+            let wake = wake.clone();
+            Arc::new(move || {
+                let _ = unsafe { SetEvent(HANDLE(wake.as_raw_handle())) };
+            })
+        };
+        let scale = window::scale(window);
+        let state = State::new(window, scale, config_dir.clone(), settings, signal)?;
+        let app = Rc::new(Self {
+            window,
+            wake,
+            state: RefCell::new(state),
+            config_dir,
+            before_full_screen: Cell::new(None),
+            input_method_off: Cell::new(false),
+            candidates: Cell::new(None),
+        });
+        window::attach(&app)?;
+        {
+            let mut state = app.state.borrow_mut();
+            state.layout();
+            state.open_tab(args.command, args.dir)?;
+            state.warn_about_console();
+        }
+        app.settle();
+        app.state.borrow_mut().draw();
+        window::show(
+            window,
+            show,
+            placement.is_some_and(|placement| placement.maximized),
+        );
+        Ok(app)
+    }
+
+    pub fn window(&self) -> HWND {
+        self.window
+    }
+
+    /// Handles everything there is to do, then sleeps until there is more or `limit` is over.
+    /// False once the window is gone.
+    pub fn step(&self, limit: Option<Duration>) -> bool {
+        let mut message = MSG::default();
+        while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+            if message.message == WM_QUIT {
+                return false;
+            }
+            unsafe {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+        let sleep = [self.tick(), limit].into_iter().flatten().min();
+        // Rounded up, because waking too early only means going to sleep again.
+        let sleep = sleep.map_or(u32::MAX, |sleep| sleep.as_micros().div_ceil(1000) as u32);
+        if sleep > 0 {
+            let wake = HANDLE(self.wake.as_raw_handle());
+            unsafe {
+                MsgWaitForMultipleObjectsEx(Some(&[wake]), sleep, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+            };
+        }
+        true
+    }
+
+    /// One round of output, clock, and at most one frame. Returns how long to sleep after it.
+    fn tick(&self) -> Option<Duration> {
+        {
+            let mut state = self.state.borrow_mut();
+            state.pump();
+            state.follow_clock();
+        }
+        self.settle();
+        let visible = !self.state.borrow().wants_drawing() || window::is_visible(self.window);
+        if visible && self.state.borrow().wants_drawing() {
+            self.state.borrow_mut().draw();
+            self.move_candidates();
+        }
+        self.state.borrow().sleep(visible)
+    }
+
+    /// Carries out what the last change to the state called for.
+    fn settle(&self) {
+        loop {
+            // Not in the loop condition, which would keep the state borrowed.
+            let effect = self.state.borrow_mut().effects.pop_front();
+            let Some(effect) = effect else { break };
+            self.carry_out(effect);
+        }
+        self.follow_panel();
+    }
+
+    fn carry_out(&self, effect: Effect) {
+        let strings = self.state.borrow().scene.strings();
+        match effect {
+            Effect::Frame => self.update_frame(),
+            Effect::Copy(text) => {
+                if clipboard::write(self.window, &text).is_err() {
+                    self.state.borrow_mut().clipboard_problem();
+                }
+            }
+            Effect::Paste { tab } => match clipboard::read(self.window) {
+                Ok(Some(text)) => self.state.borrow_mut().paste(tab, text, false),
+                Ok(None) => {}
+                Err(_) => self.state.borrow_mut().clipboard_problem(),
+            },
+            Effect::ConfirmPaste { tab, text } => {
+                let detail = format!("{}\n\n{}", strings.ask_paste_detail, preview(&text));
+                let accept = self.ask(strings.ask_paste, &detail, strings.right_click_paste);
+                if accept {
+                    self.state.borrow_mut().paste(tab, text, true);
+                }
+            }
+            Effect::TerminalMenu => self.terminal_menu(),
+            Effect::MainMenu { x, y } => self.main_menu((x, y)),
+            Effect::ImportThemes => {
+                let files = dialogs::pick_files(self.window, strings.themes_file_dialog);
+                if !files.is_empty() {
+                    self.state.borrow_mut().import_themes(&files);
+                }
+            }
+            Effect::PickStartFolder => {
+                let folder = dialogs::pick_folder(self.window, strings.folder_dialog);
+                if folder.is_some() {
+                    let mut state = self.state.borrow_mut();
+                    let settings = Settings {
+                        start_dir: folder,
+                        ..state.scene.settings.clone()
+                    };
+                    state.change(settings);
+                }
+            }
+            Effect::OpenThemeSite => {
+                let (open, none) = (w!("open"), windows::core::PCWSTR::null());
+                let window = Some(self.window);
+                unsafe { ShellExecuteW(window, open, THEME_SITE, none, none, SW_SHOWNORMAL) };
+            }
+            Effect::NewWindow => {
+                let started = env::current_exe().and_then(|program| {
+                    let mut command = Command::new(program);
+                    command.arg("--config-dir").arg(&self.config_dir).spawn()
+                });
+                if let Err(error) = started {
+                    self.state.borrow_mut().problem(error.to_string());
+                }
+            }
+            Effect::FullScreen => self.toggle_full_screen(),
+            Effect::CloseTab { tab, ask } => self.close_tab(tab, ask),
+            Effect::Beep => {
+                let _ = unsafe { MessageBeep(MB_OK) };
+            }
+            Effect::Attention => {
+                let flash = FLASHWINFO {
+                    cbSize: size_of::<FLASHWINFO>() as u32,
+                    hwnd: self.window,
+                    dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG,
+                    uCount: 1,
+                    dwTimeout: 0,
+                };
+                let _ = unsafe { FlashWindowEx(&flash) };
+            }
+        }
+    }
+
+    /// Runs an action the way its shortcut does.
+    pub fn run(&self, action: Action) {
+        self.finish_composition();
+        self.state.borrow_mut().act(action);
+        self.settle();
+    }
+
+    pub fn drop_files(&self, files: &[PathBuf], purpose: DropHint) {
+        self.finish_composition();
+        {
+            let mut state = self.state.borrow_mut();
+            match (purpose, state.active_id()) {
+                (DropHint::ImportTheme, _) => state.import_themes(files),
+                (DropHint::PastePath, Some(tab)) => {
+                    state.paste(tab, clipboard::quoted(files), false);
+                }
+                (DropHint::PastePath, None) => {}
+            }
+        }
+        self.settle();
+    }
+
+    fn ask(&self, question: &str, detail: &str, accept: &str) -> bool {
+        let cancel = self.state.borrow().scene.strings().cancel;
+        let _ticking = self.keep_ticking();
+        dialogs::confirm(self.window, question, detail, accept, cancel)
+    }
+
+    fn close_tab(&self, id: u64, ask: bool) {
+        let (busy, last) = {
+            let mut state = self.state.borrow_mut();
+            let last = state.tabs.len() == 1;
+            let asks = ask && state.scene.settings.confirm_close;
+            let Some(tab) = state.tab(id) else { return };
+            (asks && tab.session.has_running_program(), last)
+        };
+        if busy {
+            let strings = self.state.borrow().scene.strings();
+            let question = if last {
+                strings.ask_close_window
+            } else {
+                strings.ask_close_tab
+            };
+            if !self.ask(question, strings.ask_close_detail, strings.close) {
+                return;
+            }
+        }
+        self.finish_composition();
+        if last {
+            let _ = unsafe { DestroyWindow(self.window) };
+        } else {
+            self.state.borrow_mut().remove_tab(id);
+        }
+    }
+
+    fn close_window(&self) {
+        let busy = {
+            let state = self.state.borrow();
+            state.scene.settings.confirm_close
+                && state
+                    .tabs
+                    .iter()
+                    .any(|tab| tab.session.has_running_program())
+        };
+        if busy {
+            let strings = self.state.borrow().scene.strings();
+            let detail = strings.ask_close_detail;
+            if !self.ask(strings.ask_close_window, detail, strings.close) {
+                return;
+            }
+        }
+        self.finish_composition();
+        let _ = unsafe { DestroyWindow(self.window) };
+    }
+
+    fn terminal_menu(&self) {
+        let mut at = POINT::default();
+        let selected = {
+            let mut state = self.state.borrow_mut();
+            let tab = state.active_tab();
+            tab.is_some_and(|tab| tab.session.selection_text().is_some())
+        };
+        let items = [
+            self.item(Action::Copy, selected),
+            self.item(Action::Paste, clipboard::has_text()),
+            self.item(Action::SelectAll, true),
+            MenuItem::Separator,
+            self.item(Action::Settings, true),
+        ];
+        if unsafe { GetCursorPos(&mut at) }.is_ok()
+            && let Some(action) = dialogs::menu(self.window, (at.x, at.y), false, &items)
+        {
+            self.state.borrow_mut().act(action);
+        }
+    }
+
+    fn main_menu(&self, corner: (f32, f32)) {
+        #[derive(Clone, Copy)]
+        enum Choice {
+            Run(Action),
+            Shell(usize),
+        }
+        let run = |action| match self.item(action, true) {
+            MenuItem::Choice {
+                label, shortcut, ..
+            } => MenuItem::Choice {
+                value: Choice::Run(action),
+                label,
+                shortcut,
+                enabled: true,
+            },
+            MenuItem::Separator => MenuItem::Separator,
+        };
+        let mut items = vec![
+            run(Action::NewTab),
+            run(Action::NewWindow),
+            MenuItem::Separator,
+        ];
+        let scale = {
+            let state = self.state.borrow();
+            let shells = state.scene.shells.iter().enumerate();
+            items.extend(shells.map(|(index, shell)| MenuItem::Choice {
+                value: Choice::Shell(index),
+                label: shell.label.clone(),
+                shortcut: String::new(),
+                enabled: true,
+            }));
+            state.scale
+        };
+        items.extend([
+            MenuItem::Separator,
+            run(Action::FullScreen),
+            run(Action::Settings),
+        ]);
+        let mut at = POINT {
+            x: (corner.0 * scale) as i32,
+            y: (corner.1 * scale) as i32,
+        };
+        let _ = unsafe { ClientToScreen(self.window, &mut at) };
+        let choice = dialogs::menu(self.window, (at.x, at.y), true, &items);
+        let mut state = self.state.borrow_mut();
+        match choice {
+            Some(Choice::Run(action)) => {
+                state.act(action);
+            }
+            Some(Choice::Shell(index)) => {
+                let command = state.scene.shells[index].command.clone();
+                state.new_tab(Some(command));
+            }
+            None => {}
+        }
+    }
+
+    fn item(&self, action: Action, enabled: bool) -> MenuItem<Action> {
+        let state = self.state.borrow();
+        let strings = state.scene.strings();
+        let chord = state.scene.settings.keys.chord(action);
+        let info = action.info();
+        let label = match action {
+            Action::Settings => strings.settings_menu,
+            _ if state.scene.system.korean => info.korean,
+            _ => info.english,
+        };
+        MenuItem::Choice {
+            value: action,
+            label: label.into(),
+            shortcut: chord.map_or_else(String::new, |chord| chord_text(Some(chord), strings)),
+            enabled,
+        }
+    }
+}
+
+/// What tests and measurements look at.
+impl App {
+    /// The shown terminal as of the last drawing.
+    pub fn frame(&self) -> Option<Frame> {
+        let mut state = self.state.borrow_mut();
+        state
+            .active_tab()
+            .map(|tab| tab.session.last_frame().clone())
+    }
+
+    /// The text drawn for the input method, and where in the client area.
+    pub fn composition(&self) -> Option<(String, PixelRect)> {
+        let mut state = self.state.borrow_mut();
+        let preedit = state.composition.as_ref()?.preedit()?;
+        Some((preedit.text, state.composition_area()?))
+    }
+
+    /// Top left of the grid in the client area, and the size of a cell, in pixels.
+    pub fn grid(&self) -> ((f32, f32), (u32, u32)) {
+        let state = self.state.borrow();
+        (state.origin, state.cell_size())
+    }
+
+    /// When the latest frame was handed to the display.
+    pub fn presented(&self) -> Instant {
+        self.state.borrow().presented
+    }
+}
+
+/// The beginning of a text, for a dialog.
+fn preview(text: &str) -> String {
+    const LINES: usize = 6;
+    const CHARS: usize = 80;
+    let mut lines: Vec<String> = text
+        .lines()
+        .take(LINES)
+        .map(|line| {
+            let line = line.replace(char::is_control, " ");
+            match line.char_indices().nth(CHARS) {
+                Some((end, _)) => format!("{}…", &line[..end]),
+                None => line,
+            }
+        })
+        .collect();
+    if text.lines().nth(LINES).is_some() {
+        lines.push("…".into());
+    }
+    lines.join("\n")
+}

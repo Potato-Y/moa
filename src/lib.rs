@@ -1,5 +1,6 @@
 //! moa, a light terminal for Windows.
 
+pub mod app;
 pub mod keys;
 pub mod model;
 pub mod pty;

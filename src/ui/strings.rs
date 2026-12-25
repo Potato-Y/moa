@@ -68,6 +68,30 @@ strings! {
 
     drop_import "놓으면 테마로 적용됩니다" "Drop to use as a theme";
     drop_paste "놓으면 경로를 붙여넣습니다" "Drop to paste the path";
+
+    settings_menu "설정…" "Settings…";
+    themes_file_dialog "가져올 테마 파일 선택" "Choose theme files to import";
+    folder_dialog "시작 폴더 선택" "Choose the start folder";
+    cancel "취소" "Cancel";
+    ask_paste "여러 줄을 붙여넣을까요?" "Paste several lines?";
+    ask_paste_detail "붙여넣은 줄이 바로 실행될 수 있습니다." "The program may run them right away.";
+    ask_close_tab "탭을 닫을까요?" "Close this tab?";
+    ask_close_window "창을 닫을까요?" "Close this window?";
+    ask_close_detail "실행 중인 프로그램이 종료됩니다." "Programs still running in it will end.";
+
+    theme_applied "‘{}’ 테마를 적용했습니다." "Applied the theme “{}”.";
+    undo "되돌리기" "Undo";
+    exited "프로그램이 코드 {}(으)로 끝났습니다. Enter로 다시 시작할 수 있습니다." "The program ended with code {}. Press Enter to restart it.";
+    restart "다시 시작" "Restart";
+    shell_failed "{}을(를) 시작하지 못해 기본 셸을 열었습니다." "Could not start {}, so the default shell opened.";
+    console_missing "moa.exe 옆에 conpty.dll이나 OpenConsole.exe가 없어 입력이 일부 사라질 수 있습니다." "conpty.dll or OpenConsole.exe is missing next to moa.exe, so some input may be lost.";
+    save_failed "설정을 저장하지 못했습니다. {}" "Could not save the settings. {}";
+    remove_failed "테마를 제거하지 못했습니다. {}" "Could not remove the theme. {}";
+    clipboard_failed "다른 프로그램이 클립보드를 쓰고 있습니다." "Another program is using the clipboard.";
+    unknown_argument "알 수 없는 인수입니다. {}" "Unknown argument: {}";
+    missing_value "{} 뒤에 폴더가 필요합니다." "{} needs a folder.";
+    start_failed "moa를 시작하지 못했습니다." "moa could not start.";
+    crashed "moa에 문제가 생겨 닫힙니다." "moa ran into a problem and has to close.";
 }
 
 pub fn strings(korean: bool) -> &'static Strings {
