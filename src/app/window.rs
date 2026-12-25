@@ -497,6 +497,7 @@ impl App {
             WM_ENDSESSION if wparam.0 != 0 => self.remember(),
             WM_DESTROY => {
                 self.remember();
+                self.state.borrow_mut().end();
                 let _ = unsafe { RevokeDragDrop(self.window) };
                 unsafe { PostQuitMessage(0) };
             }

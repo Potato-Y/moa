@@ -450,6 +450,13 @@ impl State {
         self.redraw = true;
     }
 
+    /// Ends every program.
+    pub fn end(&mut self) {
+        self.tabs.clear();
+        self.scene.infos.clear();
+        self.scene.active = 0;
+    }
+
     pub fn select_tab(&mut self, index: usize) {
         if index != self.scene.active && index < self.tabs.len() {
             self.focus(false);
