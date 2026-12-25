@@ -46,7 +46,7 @@ use windows::{
         System::{
             Diagnostics::Debug::MessageBeep,
             Ole::OleInitialize,
-            Threading::{CreateEventW, CreateMutexW, SetEvent},
+            Threading::{CreateEventW, CreateMutexExW, SYNCHRONIZATION_SYNCHRONIZE, SetEvent},
         },
         UI::{
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
@@ -82,12 +82,17 @@ pub struct App {
 
 /// Runs one window until it closes.
 pub fn run(args: Args) -> io::Result<()> {
-    // The installer looks for this name, so that it never closes a moa in use. Windows takes the
-    // mutex away when moa ends.
-    unsafe { CreateMutexW(None, false, w!("moa-is-running"))? };
+    hold_name(w!("moa-is-running"));
     let app = App::open(args, window::start_mode())?;
     while app.step(None) {}
     Ok(())
+}
+
+/// The installer looks for this name, so that it never closes a moa in use. Windows takes the mutex
+/// away when moa ends.
+fn hold_name(name: windows::core::PCWSTR) {
+    // A moa that runs as administrator lets this one wait for its mutex and nothing more.
+    let _ = unsafe { CreateMutexExW(None, name, 0, SYNCHRONIZATION_SYNCHRONIZE.0) };
 }
 
 impl App {
@@ -554,12 +559,21 @@ fn preview(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, thread};
+    use std::{fs, sync::Mutex, thread};
     use windows::{
         Win32::{
-            Foundation::{GENERIC_ALL, LPARAM, POINT, RECT, WPARAM},
+            Foundation::{CloseHandle, GENERIC_ALL, LPARAM, POINT, RECT, WPARAM},
             Graphics::Gdi::*,
-            System::StationsAndDesktops::*,
+            Security::{
+                Authorization::{
+                    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+                },
+                PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
+            },
+            System::{
+                StationsAndDesktops::*,
+                Threading::{CreateMutexW, OpenMutexW},
+            },
             UI::WindowsAndMessaging::*,
         },
         core::w,
@@ -655,6 +669,9 @@ mod tests {
 
     /// Makes this thread work where nobody else does, for windows that take the focus.
     fn leave_the_desktop() -> HDESK {
+        // Windows denies access to a desktop that another test is just making.
+        static TURN: Mutex<()> = Mutex::new(());
+        let _turn = TURN.lock().unwrap();
         unsafe {
             let name = w!("moa-test");
             let access = GENERIC_ALL.0;
@@ -751,6 +768,33 @@ mod tests {
         assert_eq!(app.state.borrow().bar_height(), bar * 3 / 2);
         assert!(app.grid().1.1 * 10 >= cell.1 * 14);
         close(&app, folder);
+    }
+
+    #[test]
+    fn moa_holds_its_name_next_to_an_elevated_moa() {
+        let name = w!("moa-test-is-running");
+        let elevated = unsafe {
+            // Others may only read it and wait for it, as with what an elevated program makes.
+            let access = w!("D:(A;;GXGR;;;WD)");
+            let mut descriptor = PSECURITY_DESCRIPTOR::default();
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                access,
+                SDDL_REVISION_1,
+                &mut descriptor,
+                None,
+            )
+            .unwrap();
+            let attributes = SECURITY_ATTRIBUTES {
+                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: descriptor.0,
+                bInheritHandle: false.into(),
+            };
+            CreateMutexW(Some(&attributes), false, name).unwrap()
+        };
+        hold_name(name);
+        unsafe { CloseHandle(elevated) }.unwrap();
+        let known = unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, name) };
+        assert!(known.is_ok(), "the name went away with the elevated moa");
     }
 
     #[test]
