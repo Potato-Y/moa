@@ -20,9 +20,10 @@ use windows::{
                 SIGDN_FILESYSPATH,
             },
             WindowsAndMessaging::{
-                AppendMenuW, CreatePopupMenu, DestroyMenu, IDCANCEL, IDOK, MB_ICONERROR,
-                MB_ICONWARNING, MB_OKCANCEL, MB_SETFOREGROUND, MF_GRAYED, MF_SEPARATOR, MF_STRING,
-                MessageBoxW, TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TrackPopupMenuEx,
+                AppendMenuW, CreatePopupMenu, DestroyMenu, IDCANCEL, IDOK, MB_DEFBUTTON2,
+                MB_ICONERROR, MB_ICONWARNING, MB_OKCANCEL, MB_SETFOREGROUND, MESSAGEBOX_RESULT,
+                MF_GRAYED, MF_SEPARATOR, MF_STRING, MessageBoxW, TPM_RETURNCMD, TPM_RIGHTALIGN,
+                TPM_RIGHTBUTTON, TrackPopupMenuEx,
             },
         },
     },
@@ -77,8 +78,15 @@ pub fn menu<T: Copy>(
     }
 }
 
-/// True if people chose `accept`.
-pub fn confirm(window: HWND, question: &str, detail: &str, accept: &str, cancel: &str) -> bool {
+/// True if people chose `accept`. Enter presses the `default` button.
+pub fn confirm(
+    window: HWND,
+    question: &str,
+    detail: &str,
+    accept: &str,
+    cancel: &str,
+    default: MESSAGEBOX_RESULT,
+) -> bool {
     let plain = HSTRING::from(format!("{question}\n\n{detail}"));
     let [question, detail, accept, cancel] = [question, detail, accept, cancel].map(HSTRING::from);
     let buttons = [(IDOK, &accept), (IDCANCEL, &cancel)].map(|(id, text)| TASKDIALOG_BUTTON {
@@ -96,14 +104,17 @@ pub fn confirm(window: HWND, question: &str, detail: &str, accept: &str, cancel:
         pszContent: PCWSTR(detail.as_ptr()),
         cButtons: buttons.len() as u32,
         pButtons: buttons.as_ptr(),
-        nDefaultButton: IDOK.0,
+        nDefaultButton: default.0,
         ..Default::default()
     };
     let mut chosen = 0;
     if task_dialog(&config, &mut chosen).is_ok() {
         return chosen == IDOK.0;
     }
-    let style = MB_OKCANCEL | MB_ICONWARNING;
+    let mut style = MB_OKCANCEL | MB_ICONWARNING;
+    if default == IDCANCEL {
+        style |= MB_DEFBUTTON2;
+    }
     unsafe { MessageBoxW(Some(window), &plain, w!("moa"), style) == IDOK }
 }
 

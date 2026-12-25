@@ -51,7 +51,7 @@ use windows::{
             Shell::ShellExecuteW,
             WindowsAndMessaging::{
                 DestroyWindow, DispatchMessageW, FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO,
-                FlashWindowEx, GetCursorPos, MB_OK, MSG, MWMO_INPUTAVAILABLE,
+                FlashWindowEx, IDCANCEL, IDOK, MB_OK, MESSAGEBOX_RESULT, MSG, MWMO_INPUTAVAILABLE,
                 MsgWaitForMultipleObjectsEx, PM_REMOVE, PeekMessageW, QS_ALLINPUT, SHOW_WINDOW_CMD,
                 SW_SHOWNORMAL, TranslateMessage, WINDOWPLACEMENT, WM_QUIT,
             },
@@ -209,7 +209,7 @@ impl App {
             },
             Effect::ConfirmPaste { tab, text } => {
                 let detail = format!("{}\n\n{}", strings.ask_paste_detail, preview(&text));
-                let accept = self.ask(strings.ask_paste, &detail, strings.right_click_paste);
+                let accept = self.ask(strings.ask_paste, &detail, strings.right_click_paste, IDOK);
                 if accept {
                     self.state.borrow_mut().paste(tab, text, true);
                 }
@@ -289,10 +289,16 @@ impl App {
         self.settle();
     }
 
-    fn ask(&self, question: &str, detail: &str, accept: &str) -> bool {
+    fn ask(&self, question: &str, detail: &str, accept: &str, default: MESSAGEBOX_RESULT) -> bool {
         let cancel = self.state.borrow().scene.strings().cancel;
         let _ticking = self.keep_ticking();
-        dialogs::confirm(self.window, question, detail, accept, cancel)
+        dialogs::confirm(self.window, question, detail, accept, cancel, default)
+    }
+
+    /// Enter cancels, because closing ends what runs.
+    fn ask_to_close(&self, question: &str) -> bool {
+        let strings = self.state.borrow().scene.strings();
+        self.ask(question, strings.ask_close_detail, strings.close, IDCANCEL)
     }
 
     fn close_tab(&self, id: u64, ask: bool) {
@@ -310,7 +316,7 @@ impl App {
             } else {
                 strings.ask_close_tab
             };
-            if !self.ask(question, strings.ask_close_detail, strings.close) {
+            if !self.ask_to_close(question) {
                 return;
             }
         }
@@ -333,8 +339,7 @@ impl App {
         };
         if busy {
             let strings = self.state.borrow().scene.strings();
-            let detail = strings.ask_close_detail;
-            if !self.ask(strings.ask_close_window, detail, strings.close) {
+            if !self.ask_to_close(strings.ask_close_window) {
                 return;
             }
         }
@@ -343,12 +348,17 @@ impl App {
     }
 
     fn terminal_menu(&self) {
-        let mut at = POINT::default();
-        let selected = {
+        let (selected, at) = {
             let mut state = self.state.borrow_mut();
             let tab = state.active_tab();
-            tab.is_some_and(|tab| tab.session.selection_text().is_some())
+            let selected = tab.is_some_and(|tab| tab.session.selection_text().is_some());
+            (selected, state.pointer.at)
         };
+        let mut at = POINT {
+            x: at.0 as i32,
+            y: at.1 as i32,
+        };
+        let _ = unsafe { ClientToScreen(self.window, &mut at) };
         let items = [
             self.item(Action::Copy, selected),
             self.item(Action::Paste, clipboard::has_text()),
@@ -356,9 +366,7 @@ impl App {
             MenuItem::Separator,
             self.item(Action::Settings, true),
         ];
-        if unsafe { GetCursorPos(&mut at) }.is_ok()
-            && let Some(action) = dialogs::menu(self.window, (at.x, at.y), false, &items)
-        {
+        if let Some(action) = dialogs::menu(self.window, (at.x, at.y), false, &items) {
             self.state.borrow_mut().act(action);
         }
     }

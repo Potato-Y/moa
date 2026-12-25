@@ -41,7 +41,7 @@ pub struct Pointer {
     drag: Drag,
     held: Vec<MouseButton>,
     /// Pixels in the client area.
-    at: (f32, f32),
+    pub at: (f32, f32),
     last_press: Option<Press>,
     /// Parts of a notch, from a wheel finer than notches. Sideways and up.
     wheel: (f32, f32),
