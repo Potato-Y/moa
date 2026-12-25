@@ -785,7 +785,7 @@ impl Panel {
         }
     }
 
-    /// Typing in the list of themes finds one by its name. False for keys that do not.
+    /// Typing on the theme page finds a theme by its name. False for keys that do not.
     fn type_name(
         &mut self,
         key: VIRTUAL_KEY,
@@ -793,12 +793,19 @@ impl Panel {
         model: &UiModel,
         out: &mut Response,
     ) -> bool {
-        let focus = self.focused(layout);
-        if !matches!(focus, Some(Id::Theme(_) | Id::NoTheme)) || !self.search.key(key) {
+        if self.view != View::Page(Page::Theme) {
             return false;
         }
-        // While nothing is found, the last theme stays the current one.
-        if focus != Some(Id::NoTheme) {
+        let focus = self.focused(layout);
+        let in_list = matches!(focus, Some(Id::Theme(_) | Id::NoTheme));
+        // Space presses the buttons around the list.
+        if (key == VK_SPACE && !in_list) || !self.search.key(key) {
+            return false;
+        }
+        if !in_list {
+            self.focus = None;
+        } else if focus != Some(Id::NoTheme) {
+            // While nothing is found, the last theme stays the current one.
             self.focus = focus;
         }
         let current = match self.focus {

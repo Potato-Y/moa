@@ -242,17 +242,14 @@ fn a_name_that_no_theme_has_changes_nothing() {
 }
 
 #[test]
-fn only_plain_typing_in_the_list_searches() {
+fn only_plain_typing_on_the_theme_page_searches() {
     let mut app = App::open(Page::Theme);
     for mods in [Mods::CTRL, Mods::ALT, Mods::CTRL | Mods::ALT, Mods::SUPER] {
         app.chord(mods, VK_1);
         app.chord(mods, VK_SPACE);
     }
-    app.keys(&[VK_TAB]);
-    assert_eq!(focused(&app), Id::Import);
-    typed(&mut app, "1 ");
     assert_eq!(shown(&app).len(), 14);
-    assert_eq!(app.actions, [UiAction::ImportThemes]);
+    assert_eq!(app.actions, []);
 
     let mut app = App::open(Page::Look);
     typed(&mut app, "1");
@@ -316,4 +313,21 @@ fn a_shorter_list_is_never_scrolled_past_its_end() {
     let first = gfx.pixels().unwrap();
     app.paint(&gfx, start + millis(4000));
     assert!(gfx.pixels().unwrap() == first);
+}
+
+#[test]
+fn typing_also_searches_after_a_click_on_import() {
+    let mut app = App::open(Page::Theme);
+    app.click_on(Id::Import);
+    app.actions.clear();
+    typed(&mut app, "ted 12");
+    assert_eq!(shown(&app), ["Imported 12"]);
+    app.keys(&[VK_RETURN]);
+    assert_eq!(app.state.settings.theme, "Imported 12");
+
+    app.click_on(Id::Import);
+    app.actions.clear();
+    app.keys(&[VK_SPACE]);
+    assert_eq!(app.actions, [UiAction::ImportThemes]);
+    assert_eq!(header(&app), ["ted 12"]);
 }
