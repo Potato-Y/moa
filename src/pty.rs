@@ -20,11 +20,12 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, Sender, channel, sync_channel},
     },
-    thread,
+    thread::{self, JoinHandle},
+    time::Duration,
 };
 use windows::{
     Win32::{
-        Foundation::{HANDLE, HMODULE},
+        Foundation::{HANDLE, HMODULE, WAIT_TIMEOUT},
         System::{
             Console::{COORD, HPCON, SetConsoleCtrlHandler},
             Diagnostics::ToolHelp::{
@@ -41,7 +42,8 @@ use windows::{
                 DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess,
                 INFINITE, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
                 PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, PROCESS_INFORMATION, STARTF_USESTDHANDLES,
-                STARTUPINFOEXW, SetEvent, UpdateProcThreadAttribute, WaitForMultipleObjects,
+                STARTUPINFOEXW, SetEvent, TerminateProcess, UpdateProcThreadAttribute,
+                WaitForMultipleObjects, WaitForSingleObject,
             },
         },
     },
@@ -49,6 +51,8 @@ use windows::{
 };
 
 const CHUNK_BYTES: usize = 64 * 1024;
+/// How long a program may take to save its things once its console closes.
+const GRACE: Duration = Duration::from_secs(2);
 /// How many chunks wait for the terminal before the program has to.
 const QUEUED_CHUNKS: usize = 16;
 
@@ -81,6 +85,7 @@ pub struct SpawnOptions {
 
 pub struct Pty {
     shared: Arc<Shared>,
+    closing: Option<JoinHandle<()>>,
     process_id: u32,
 }
 
@@ -132,7 +137,7 @@ impl Pty {
         let (output_sender, output_queue) = sync_channel(QUEUED_CHUNKS);
         let woken = Arc::new(AtomicBool::new(false));
 
-        thread::spawn({
+        let closing = thread::spawn({
             let shared = shared.clone();
             move || close_when_done(&shared)
         });
@@ -155,7 +160,17 @@ impl Pty {
             output: output_queue,
             woken,
         };
-        Ok((Self { shared, process_id }, streams))
+        let pty = Self {
+            shared,
+            closing: Some(closing),
+            process_id,
+        };
+        Ok((pty, streams))
+    }
+
+    /// Ends the program. The thread is done once it is gone.
+    pub fn close(mut self) -> Option<JoinHandle<()>> {
+        self.closing.take()
     }
 
     pub fn resize(&self, cols: u16, rows: u16) {
@@ -204,6 +219,13 @@ fn close_when_done(shared: &Shared) {
     let console = shared.console.lock().unwrap().take();
     if let Some(console) = console {
         close_console(console);
+    }
+    // A program that was still starting misses the end of its console and would stay forever.
+    let process = handle(&shared.process);
+    unsafe {
+        if WaitForSingleObject(process, GRACE.as_millis() as u32) == WAIT_TIMEOUT {
+            let _ = TerminateProcess(process, 1);
+        }
     }
 }
 

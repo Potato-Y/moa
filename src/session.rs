@@ -18,6 +18,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, TryRecvError},
     },
+    thread::JoinHandle,
     time::{Duration, Instant},
 };
 
@@ -77,6 +78,11 @@ impl Session {
             events: Vec::new(),
             exited: false,
         })
+    }
+
+    /// Ends the program. Wait for the thread before the process ends, or the program may stay.
+    pub fn close(self) -> Option<JoinHandle<()>> {
+        self.pty.close()
     }
 
     /// Works through program output for about `budget`.

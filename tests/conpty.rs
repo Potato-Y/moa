@@ -355,6 +355,19 @@ fn dropping_a_busy_session_is_quick_and_complete() {
     eprintln!("drop took {took:?}, all gone after {:?}", started.elapsed());
 }
 
+#[test]
+fn a_shell_closed_while_it_starts_does_not_stay() {
+    for _ in 0..5 {
+        let Running { session, _turn, .. } = Running::start("cmd.exe".into(), &[]);
+        session.close().unwrap().join().unwrap();
+        let closed = Instant::now();
+        while has_children() {
+            assert!(closed.elapsed() < Duration::from_secs(5));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
 fn is_running(process: u32) -> bool {
     unsafe {
         OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process)

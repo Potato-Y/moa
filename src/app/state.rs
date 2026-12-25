@@ -452,9 +452,12 @@ impl State {
         self.redraw = true;
     }
 
-    /// Ends every program.
+    /// Ends every program and waits until they are gone.
     pub fn end(&mut self) {
-        self.tabs.clear();
+        let closing: Vec<_> = self.tabs.drain(..).map(|tab| tab.session.close()).collect();
+        for thread in closing.into_iter().flatten() {
+            let _ = thread.join();
+        }
         self.scene.infos.clear();
         self.scene.active = 0;
     }
