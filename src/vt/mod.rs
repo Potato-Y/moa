@@ -28,7 +28,7 @@ const IMAGE_STORAGE_BYTES: u64 = 256 * 1024 * 1024;
 
 /// What a program asked for that only the app can do.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub struct Requests {
+pub(crate) struct Requests {
     pub title_changed: bool,
     pub bell: bool,
     /// The latest text a program copied. Empty text clears the clipboard.
@@ -67,6 +67,19 @@ struct Host {
     hold_started: Option<Instant>,
 }
 
+impl GridSize {
+    /// The library rejects a grid without cells, and a cell without pixels hides every image.
+    pub(crate) fn usable(self) -> Self {
+        Self {
+            // A pseudoconsole takes signed 16-bit sizes.
+            cols: self.cols.clamp(1, i16::MAX as u16),
+            rows: self.rows.clamp(1, i16::MAX as u16),
+            cell_width: self.cell_width.max(1),
+            cell_height: self.cell_height.max(1),
+        }
+    }
+}
+
 impl Terminal {
     pub fn new(size: GridSize, theme: &Theme, scrollback: u32, output: Sender<Vec<u8>>) -> Self {
         static PNG_DECODER: Once = Once::new();
@@ -75,7 +88,7 @@ impl Terminal {
             check(unsafe { ghostty_sys_set(GhosttySysOption::DECODE_PNG, decode as _) });
         });
 
-        let size = usable(size);
+        let size = size.usable();
         let raw =
             create(|out| unsafe { ghostty_terminal_new(ptr::null(), out, size.cols, size.rows) });
         let host = Box::into_raw(Box::new(Host {
@@ -171,13 +184,13 @@ impl Terminal {
     }
 
     /// Feeds program output, then sends the answers it called for.
-    pub fn write(&mut self, data: &[u8]) {
+    pub(crate) fn write(&mut self, data: &[u8]) {
         unsafe { ghostty_terminal_vt_write(self.raw, data.as_ptr(), data.len()) };
         self.send_outgoing();
     }
 
-    pub fn resize(&mut self, size: GridSize) {
-        self.size = usable(size);
+    pub(crate) fn resize(&mut self, size: GridSize) {
+        self.size = size.usable();
         self.host().size = self.size;
         check(unsafe {
             ghostty_terminal_resize(
@@ -240,7 +253,7 @@ impl Terminal {
         str::from_utf8(unsafe { title.bytes() }).unwrap_or_default()
     }
 
-    pub fn take_requests(&mut self) -> Requests {
+    pub(crate) fn take_requests(&mut self) -> Requests {
         std::mem::take(&mut self.host().requests)
     }
 
@@ -434,17 +447,6 @@ fn color_scheme(dark: bool) -> c_int {
         GhosttyColorScheme::DARK
     } else {
         GhosttyColorScheme::LIGHT
-    }
-}
-
-/// The library rejects a grid without cells, and a cell without pixels hides every image.
-fn usable(size: GridSize) -> GridSize {
-    GridSize {
-        // ConPTY takes signed 16-bit sizes.
-        cols: size.cols.clamp(1, i16::MAX as u16),
-        rows: size.rows.clamp(1, i16::MAX as u16),
-        cell_width: size.cell_width.max(1),
-        cell_height: size.cell_height.max(1),
     }
 }
 
