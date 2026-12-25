@@ -226,6 +226,8 @@ fn read_output(mut pipe: File, mut each: impl FnMut(Vec<u8>)) {
 }
 
 struct Api {
+    /// False for the console in Windows.
+    bundled: bool,
     create: unsafe extern "system" fn(COORD, HANDLE, HANDLE, u32, *mut HPCON) -> HRESULT,
     resize: unsafe extern "system" fn(HPCON, COORD) -> HRESULT,
     close: unsafe extern "system" fn(HPCON),
@@ -244,22 +246,34 @@ fn api() -> &'static Api {
         if cfg!(debug_assertions) {
             places.push(concat!(env!("OUT_DIR"), "\\conpty.dll").into());
         }
-        let load = |path: &Path, flags| unsafe {
+        let load = |path: &Path, flags, bundled| unsafe {
             LoadLibraryExW(&HSTRING::from(path), None, flags)
                 .ok()
-                .and_then(|module| find_api(module))
+                .and_then(|module| find_api(module, bundled))
         };
         places
             .iter()
-            .find_map(|path| load(path, LOAD_WITH_ALTERED_SEARCH_PATH))
-            .or_else(|| load(Path::new("kernel32.dll"), LOAD_LIBRARY_SEARCH_SYSTEM32))
+            // Without its other half, the DLL starts the console in Windows and says nothing.
+            .filter(|path| path.with_file_name("OpenConsole.exe").is_file())
+            .find_map(|path| load(path, LOAD_WITH_ALTERED_SEARCH_PATH, true))
+            .or_else(|| {
+                let windows = Path::new("kernel32.dll");
+                load(windows, LOAD_LIBRARY_SEARCH_SYSTEM32, false)
+            })
             .expect("Windows 10 and later have a pseudoconsole")
     })
 }
 
-unsafe fn find_api(module: HMODULE) -> Option<Api> {
+/// False when `conpty.dll` or `OpenConsole.exe` is missing next to moa.exe. The console in Windows
+/// takes over then, which loses parts of quick input and drops images.
+pub fn uses_bundled_console() -> bool {
+    api().bundled
+}
+
+unsafe fn find_api(module: HMODULE, bundled: bool) -> Option<Api> {
     unsafe {
         Some(Api {
+            bundled,
             create: mem::transmute::<
                 unsafe extern "system" fn() -> isize,
                 unsafe extern "system" fn(COORD, HANDLE, HANDLE, u32, *mut HPCON) -> HRESULT,

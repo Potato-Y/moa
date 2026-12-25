@@ -11,7 +11,7 @@ mod select;
 #[cfg(test)]
 mod tests;
 
-use crate::model::{Frame, GridSize, Rgb, Scrollbar, Theme};
+use crate::model::{CursorShape, Frame, GridSize, Rgb, Scrollbar, Theme};
 use ffi::*;
 use std::{
     ffi::{c_int, c_void},
@@ -244,6 +244,18 @@ impl Terminal {
             &(lines as usize),
         );
         self.set(GhosttyTerminalOption::SCROLLBACK_MAX_BYTES, &max_bytes);
+    }
+
+    /// The cursor until the program asks for another one.
+    pub fn set_cursor(&mut self, shape: CursorShape, blink: bool) {
+        let style = match shape {
+            CursorShape::Block => GhosttyCursorStyle::BLOCK,
+            CursorShape::HollowBlock => GhosttyCursorStyle::BLOCK_HOLLOW,
+            CursorShape::Bar => GhosttyCursorStyle::BAR,
+            CursorShape::Underline => GhosttyCursorStyle::UNDERLINE,
+        };
+        self.set(GhosttyTerminalOption::DEFAULT_CURSOR_STYLE, &style);
+        self.set(GhosttyTerminalOption::DEFAULT_CURSOR_BLINK, &blink);
     }
 
     pub fn title(&self) -> &str {

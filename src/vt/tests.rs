@@ -325,6 +325,24 @@ mod terminal {
     }
 
     #[test]
+    fn a_program_can_replace_the_cursor_people_chose() {
+        let (mut terminal, _output) = terminal("");
+        let cursor = |terminal: &mut Terminal, input: &str| {
+            terminal.write(input.as_bytes());
+            let cursor = terminal.frame().cursor;
+            (cursor.shape, cursor.blinking)
+        };
+        terminal.set_cursor(CursorShape::Bar, true);
+        assert_eq!(cursor(&mut terminal, ""), (CursorShape::Bar, true));
+        let underline = (CursorShape::Underline, false);
+        assert_eq!(cursor(&mut terminal, "\x1b[4 q"), underline);
+        terminal.set_cursor(CursorShape::Block, true);
+        assert_eq!(cursor(&mut terminal, ""), underline);
+        let block = (CursorShape::Block, true);
+        assert_eq!(cursor(&mut terminal, "\x1b[0 q"), block);
+    }
+
+    #[test]
     fn the_mouse_goes_to_whoever_asked_for_it() {
         let (mut terminal, output) = terminal("");
         let input = |action, button, mods| MouseInput {
@@ -343,7 +361,11 @@ mod terminal {
         assert!(terminal.mouse(&wheel, false));
         terminal.write(b"\x1b[?1h");
         assert!(terminal.mouse(&wheel, false));
-        assert_eq!(messages(&output), ["\x1b[A".repeat(3), "\x1bOA".repeat(3)]);
+        let lines = terminal.lines_per_notch();
+        assert_eq!(
+            messages(&output),
+            ["\x1b[A".repeat(lines), "\x1bOA".repeat(lines)]
+        );
         terminal.write(b"\x1b[?1007l");
         assert!(!terminal.mouse(&wheel, false));
 

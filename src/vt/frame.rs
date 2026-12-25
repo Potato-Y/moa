@@ -58,6 +58,11 @@ impl Terminal {
         &self.frame
     }
 
+    /// What [`frame`](Self::frame) returned last. The images on it can be read at the same time.
+    pub fn last_frame(&self) -> &Frame {
+        &self.frame
+    }
+
     /// Moves playing images to the frame that is due. Returns how long the current picture stays
     /// right without new output, or `None` for as long as there is none. Call it before `frame`.
     pub fn animate(&mut self) -> Option<Duration> {

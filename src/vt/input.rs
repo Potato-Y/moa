@@ -3,13 +3,15 @@
 use super::{Terminal, address, check, encoded, ffi::*, mode};
 use crate::model::*;
 use std::ffi::c_void;
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    MAPVK_VK_TO_CHAR, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, VK_DECIMAL, VK_NUMPAD0, VK_NUMPAD9,
-    VK_PROCESSKEY,
+use windows::Win32::UI::{
+    Input::KeyboardAndMouse::{
+        MAPVK_VK_TO_CHAR, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW, VK_DECIMAL, VK_NUMPAD0, VK_NUMPAD9,
+        VK_PROCESSKEY,
+    },
+    WindowsAndMessaging::{
+        SPI_GETWHEELSCROLLLINES, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    },
 };
-
-/// Cursor keys sent for one wheel notch when a full-screen program does not read the mouse.
-const LINES_PER_NOTCH: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Paste {
@@ -276,8 +278,27 @@ impl Terminal {
         let press = encoded(|buf, len, written| unsafe {
             ghostty_key_encoder_encode(self.key_encoder, event, buf, len, written)
         });
-        self.send(press.repeat(LINES_PER_NOTCH));
+        self.send(press.repeat(self.lines_per_notch()));
         true
+    }
+
+    /// How far one notch of the wheel scrolls, as set in Windows.
+    pub fn lines_per_notch(&self) -> usize {
+        let mut lines = 3u32;
+        // Keeps the usual value if it fails.
+        let _ = unsafe {
+            SystemParametersInfoW(
+                SPI_GETWHEELSCROLLLINES,
+                0,
+                Some((&raw mut lines).cast()),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            )
+        };
+        match lines {
+            // Stands for one page.
+            u32::MAX => self.size.rows.into(),
+            lines => lines as usize,
+        }
     }
 
     pub fn focus(&mut self, focused: bool) {
