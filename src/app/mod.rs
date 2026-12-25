@@ -559,7 +559,13 @@ fn preview(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, sync::Mutex, thread};
+    use crate::{
+        keys::Chord,
+        settings::Bell,
+        theme,
+        ui::{BannerAction, Page, Response, UiAction},
+    };
+    use std::{fs, slice, sync::Mutex, thread};
     use windows::{
         Win32::{
             Foundation::{CloseHandle, GENERIC_ALL, LPARAM, POINT, RECT, WPARAM},
@@ -584,8 +590,13 @@ mod tests {
     }
 
     fn open_with(name: &str, command: &str) -> (Rc<App>, PathBuf) {
+        open_set(name, command, "")
+    }
+
+    fn open_set(name: &str, command: &str, config: &str) -> (Rc<App>, PathBuf) {
         let folder = env::temp_dir().join(format!("moa-{name}-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("config"), config).unwrap();
         let args = Args {
             config_dir: Some(folder.clone()),
             dir: None,
@@ -795,6 +806,172 @@ mod tests {
         unsafe { CloseHandle(elevated) }.unwrap();
         let known = unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, name) };
         assert!(known.is_ok(), "the name went away with the elevated moa");
+    }
+
+    fn ask(app: &App, action: UiAction) {
+        app.state.borrow_mut().respond(Response {
+            actions: vec![action],
+            ..Default::default()
+        });
+        app.settle();
+    }
+
+    const UNDO: UiAction = UiAction::Banner(BannerAction::Undo);
+
+    fn change(app: &App, edit: impl FnOnce(&mut Settings)) {
+        let mut settings = app.state.borrow().scene.settings.clone();
+        edit(&mut settings);
+        ask(app, UiAction::Change(settings));
+    }
+
+    fn offers_undo(app: &App) -> bool {
+        app.state.borrow().ui.offers(BannerAction::Undo)
+    }
+
+    /// Writes more lines to every tab than the default history holds.
+    fn fill(app: &App) {
+        for tab in &mut app.state.borrow_mut().tabs {
+            tab.session.write("line\r\n".repeat(14_000).as_bytes());
+        }
+    }
+
+    /// Which tabs still have every line from `fill`.
+    fn full(app: &App) -> Vec<bool> {
+        let state = app.state.borrow();
+        let totals = state.tabs.iter().map(|tab| tab.session.scrollbar().total);
+        totals.map(|total| total >= 14_000).collect()
+    }
+
+    const PROMPT: &str = "cmd.exe /k prompt $G";
+
+    type Way = fn(&App);
+
+    #[test]
+    fn undo_of_a_reset_brings_the_history_back() {
+        let (app, folder) = open_set("history", PROMPT, "scrollback_lines = 50000");
+        let lines = || app.state.borrow().scene.settings.scrollback_lines;
+        fill(&app);
+        ask(&app, UiAction::ResetPage(Page::Terminal));
+        assert_eq!(lines(), 10_000);
+        app.state.borrow_mut().new_tab(Some(PROMPT.into()));
+        fill(&app);
+        ask(&app, UNDO);
+        assert_eq!(lines(), 50_000);
+        assert_eq!(full(&app), [true, true]);
+
+        // Next to an undo for another page, a shorter history does not wait.
+        change(&app, |settings| settings.font_size = 20.0);
+        ask(&app, UiAction::ResetPage(Page::Look));
+        change(&app, |settings| settings.scrollback_lines = 10_000);
+        assert!(offers_undo(&app));
+        assert_eq!(full(&app), [false, false]);
+        close(&app, folder);
+    }
+
+    #[test]
+    fn the_history_gets_short_once_no_undo_needs_it() {
+        let ways: [Way; 4] = [
+            |app| change(app, |settings| settings.bell = Bell::Off),
+            |app| ask(app, UiAction::ResetPage(Page::Look)),
+            |app| {
+                app.state.borrow_mut().problem("Something else".into());
+                app.step(Some(Duration::ZERO));
+            },
+            |app| {
+                // Without motion no other frame follows the last one of the banner.
+                app.state.borrow_mut().scene.system.reduce_motion = true;
+                let started = Instant::now();
+                while offers_undo(app) {
+                    app.step(Some(Duration::from_secs(20)));
+                }
+                assert!(started.elapsed() < Duration::from_secs(12), "it slept");
+                app.step(Some(Duration::ZERO));
+            },
+        ];
+        // Under another window nothing would be drawn, and the banner would stay.
+        leave_the_desktop();
+        for (index, way) in ways.into_iter().enumerate() {
+            let config = "scrollback_lines = 50000\nfont_size = 20";
+            let (app, folder) = open_set("short", PROMPT, config);
+            ask(&app, UiAction::ResetPage(Page::Terminal));
+            app.state.borrow_mut().new_tab(Some(PROMPT.into()));
+            fill(&app);
+            assert_eq!(full(&app), [true, true], "way {index}");
+            way(&app);
+            assert_eq!(full(&app), [false, false], "way {index}");
+            app.state.borrow_mut().new_tab(Some(PROMPT.into()));
+            fill(&app);
+            assert_eq!(full(&app), [false; 3], "way {index}");
+            close(&app, folder);
+        }
+    }
+
+    #[test]
+    fn undo_never_takes_back_a_later_change() {
+        let zoom: Way = |app| app.run(Action::FontLarger);
+        let ways: [(Page, Way); 4] = [
+            (Page::Look, |app| change(app, |it| it.opacity = 0.8)),
+            (Page::Look, zoom),
+            (Page::Terminal, |app| change(app, |it| it.bell = Bell::Off)),
+            (Page::Shortcuts, |app| {
+                change(app, |it| {
+                    it.keys.set(Action::FullScreen, Chord::parse("f9"));
+                });
+            }),
+        ];
+        let config = "font_size = 20\nscrollback_lines = 50000\nkey.new_tab = ctrl+shift+n";
+        for (index, (page, way)) in ways.into_iter().enumerate() {
+            let (app, folder) = open_set("later", PROMPT, config);
+            let settings = || app.state.borrow().scene.settings.clone();
+            ask(&app, UiAction::ResetPage(page));
+            assert!(offers_undo(&app), "way {index}");
+            way(&app);
+            let changed = settings();
+            ask(&app, UNDO);
+            assert_eq!(settings(), changed, "way {index}");
+            assert!(!offers_undo(&app), "way {index}");
+            close(&app, folder);
+        }
+
+        // Another page has nothing to do with it.
+        let (app, folder) = open_set("later", PROMPT, config);
+        let before = app.state.borrow().scene.settings.clone();
+        ask(&app, UiAction::ResetPage(Page::Terminal));
+        zoom(&app);
+        assert!(offers_undo(&app));
+        ask(&app, UNDO);
+        let expected = Settings {
+            font_size: 21.0,
+            ..before
+        };
+        assert_eq!(app.state.borrow().scene.settings, expected);
+        close(&app, folder);
+    }
+
+    #[test]
+    fn undo_of_an_import_leaves_a_theme_chosen_later() {
+        let (app, folder) = open("import");
+        let file = folder.join("Mine.conf");
+        let palette: String = (0..16)
+            .map(|i| format!("palette = {i}=#808080\n"))
+            .collect();
+        let text = palette + "background = #101820\nforeground = #e0e0e0\n";
+        fs::write(&file, text).unwrap();
+        let theme = || app.state.borrow().scene.settings.theme.clone();
+        let import = || {
+            app.state.borrow_mut().import_themes(slice::from_ref(&file));
+        };
+        import();
+        assert_eq!(theme(), "Mine");
+        ask(&app, UNDO);
+        assert_eq!(theme(), theme::DARK);
+
+        import();
+        change(&app, |settings| settings.theme = theme::LIGHT.into());
+        ask(&app, UNDO);
+        assert_eq!(theme(), theme::LIGHT);
+        assert!(!offers_undo(&app));
+        close(&app, folder);
     }
 
     #[test]

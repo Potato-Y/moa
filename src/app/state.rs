@@ -140,6 +140,20 @@ struct Graphics {
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
 
+/// Takes back an import or a reset. On offer while a banner shows its button and the page is still
+/// as in `after`, so it never takes back anything else.
+struct Undo {
+    page: Page,
+    before: Settings,
+    after: Settings,
+}
+
+impl Undo {
+    fn result(&self, settings: &Settings) -> Settings {
+        with_page(self.page, settings, &self.before)
+    }
+}
+
 pub struct State {
     pub config_dir: PathBuf,
     pub scene: Scene,
@@ -161,8 +175,9 @@ pub struct State {
     store: ThemeStore,
     fonts: Option<Receiver<Vec<String>>>,
     newer: Option<Receiver<Option<String>>>,
-    /// The settings from before an import or a reset, which changed what is on this page.
-    undo: Option<(Page, Settings)>,
+    undo: Option<Undo>,
+    /// The lines every tab keeps. More than in the settings while an undo would need them.
+    history: u32,
     next_tab: u64,
 
     graphics: Option<Graphics>,
@@ -200,6 +215,7 @@ impl State {
         let ui = Ui::new()?;
         let graphics = Graphics::new(window, &settings, scale)?;
         let cell = graphics.painter.metrics();
+        let history = settings.scrollback_lines;
         Ok(Self {
             store,
             config_dir,
@@ -233,6 +249,7 @@ impl State {
             fonts: None,
             newer: None,
             undo: None,
+            history,
             next_tab: 0,
             graphics: Some(graphics),
             size: client_size(window),
@@ -440,6 +457,7 @@ impl State {
         let mut session = session?;
         let settings = &self.scene.settings;
         session.set_cursor(settings.cursor, settings.cursor_blink);
+        session.set_scrollback(self.history);
         self.next_tab += 1;
         Ok(Tab {
             id: self.next_tab,
@@ -583,12 +601,8 @@ impl State {
             let theme = self.store.get(&new.theme).unwrap_or_else(theme::dark);
             self.draw_with(theme);
         }
+        self.follow_undo();
         let new = &self.scene.settings;
-        if old.scrollback_lines != new.scrollback_lines {
-            for tab in &mut self.tabs {
-                tab.session.set_scrollback(new.scrollback_lines);
-            }
-        }
         if (old.cursor, old.cursor_blink) != (new.cursor, new.cursor_blink) {
             for tab in &mut self.tabs {
                 tab.session.set_cursor(new.cursor, new.cursor_blink);
@@ -601,6 +615,32 @@ impl State {
         }
         self.save_at = Some(Instant::now() + SAVE_DELAY);
         self.redraw = true;
+    }
+
+    fn undo_is_over(&self) -> bool {
+        let settings = &self.scene.settings;
+        self.undo.as_ref().is_some_and(|undo| {
+            !self.ui.offers(BannerAction::Undo)
+                || with_page(undo.page, settings, &undo.after) != *settings
+        })
+    }
+
+    /// Drops an undo that is over, and gives every tab the history it needs now.
+    fn follow_undo(&mut self) {
+        if self.undo_is_over() {
+            self.undo = None;
+            self.ui.withdraw_banner(BannerAction::Undo);
+        }
+        let settings = &self.scene.settings;
+        let undone = self.undo.as_ref().map(|undo| undo.result(settings));
+        let history = undone.map_or(0, |undone| undone.scrollback_lines);
+        let history = history.max(settings.scrollback_lines);
+        if self.history != history {
+            self.history = history;
+            for tab in &mut self.tabs {
+                tab.session.set_scrollback(history);
+            }
+        }
     }
 
     fn draw_with(&mut self, theme: Theme) {
@@ -676,11 +716,16 @@ impl State {
                 buttons: undo.into_iter().collect(),
                 kind: BannerKind::Info,
             });
-            self.undo = Some((Page::Theme, old));
-            self.change(Settings {
+            let new = Settings {
                 theme: name,
-                ..self.scene.settings.clone()
+                ..old.clone()
+            };
+            self.undo = Some(Undo {
+                page: Page::Theme,
+                before: old,
+                after: new.clone(),
             });
+            self.change(new);
         }
         if !problems.is_empty() {
             self.problem(problems.join(" "));
@@ -703,13 +748,18 @@ impl State {
     fn reset(&mut self, page: Page) {
         let strings = self.scene.strings();
         let old = self.scene.settings.clone();
-        self.change(with_page(page, &old, &Settings::default()));
-        self.undo = Some((page, old));
+        let new = with_page(page, &old, &Settings::default());
+        self.undo = Some(Undo {
+            page,
+            before: old,
+            after: new.clone(),
+        });
         self.ui.show_banner(Banner {
             text: strings.page_reset.replace("{}", page.label(strings)),
             buttons: vec![(strings.undo.into(), BannerAction::Undo)],
             kind: BannerKind::Info,
         });
+        self.change(new);
     }
 
     fn preview(&mut self, name: &str) {
@@ -795,8 +845,8 @@ impl State {
             UiAction::Banner(BannerAction::Update) => self.effects.push_back(Effect::Update),
             UiAction::Banner(BannerAction::Dismiss) => {}
             UiAction::Banner(BannerAction::Undo) => {
-                if let Some((page, old)) = self.undo.take() {
-                    self.change(with_page(page, &self.scene.settings, &old));
+                if let Some(undo) = self.undo.take() {
+                    self.change(undo.result(&self.scene.settings));
                 }
             }
         }
@@ -1030,6 +1080,7 @@ impl State {
             self.update_at = Some(now + NEXT_UPDATE);
             self.look_for_update();
         }
+        self.follow_undo();
         self.drag_on(now);
         self.report_motion(now);
         let composition = self.composition.as_ref().and_then(Composition::wake_at);
@@ -1075,7 +1126,7 @@ impl State {
         let hidden = [self.redraw.then(|| now + PATIENCE)];
         let drawing: &[_] = if visible { &drawing } else { &hidden };
         let always = [
-            self.more_output.then_some(now),
+            (self.more_output || self.undo_is_over()).then_some(now),
             self.save_at,
             self.update_at,
             self.pointer.drag_at,

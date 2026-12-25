@@ -78,8 +78,10 @@ pub enum Kind {
         note: String,
         parts: ShortcutParts,
     },
-    /// Without an id there is nothing to do for it now.
-    Button(&'static str),
+    Button {
+        label: &'static str,
+        enabled: bool,
+    },
     Linked {
         text: String,
         link: Range<usize>,
@@ -238,10 +240,14 @@ impl Item {
                 };
                 canvas.write(chord, Type::Small, parts.chip, Align::Center, ink)?;
             }
-            (Kind::Button(label), id) => {
-                let hover = id.map_or(0.0, |id| canvas.hovered(id, 0));
+            (Kind::Button { label, enabled }, Some(id)) => {
+                let (hover, alpha) = if *enabled {
+                    (canvas.hovered(id, 0), 1.0)
+                } else {
+                    (0.0, 0.5)
+                };
                 let fill = colors.control.mix(colors.control_hover, hover);
-                canvas.faded(id.map_or(0.5, |_| 1.0), |canvas| {
+                canvas.faded(alpha, |canvas| {
                     canvas.fill(self.rect, 8.0, fill);
                     if colors.outlined {
                         canvas.outline(self.rect, 8.0, colors.hairline, 1.0);
@@ -263,7 +269,7 @@ impl Item {
         {
             // Rows are clipped at their edge, so the ring stays inside.
             let (rect, radius) = match self.kind {
-                Kind::Segments { .. } | Kind::Button(_) => (self.rect.inset(-3.0, -3.0), 11.0),
+                Kind::Segments { .. } | Kind::Button { .. } => (self.rect.inset(-3.0, -3.0), 11.0),
                 _ => (self.rect, 8.0),
             };
             canvas.outline(rect, radius, ring, 2.0);

@@ -192,6 +192,10 @@ impl Layout {
     }
 }
 
+fn hides_terminal(frame: RectF) -> bool {
+    frame.x <= MARGIN
+}
+
 /// The list row an item is or belongs to.
 fn row_of(id: Id) -> Option<Id> {
     match id {
@@ -229,7 +233,11 @@ impl Column {
     /// The import button and the line about the site.
     fn import(&mut self, text: &Text, strings: &'static Strings) {
         let button = RectF::new(self.x, self.y, self.width, BUTTON);
-        self.push(Id::Import, button, Kind::Button(strings.import_themes));
+        let kind = Kind::Button {
+            label: strings.import_themes,
+            enabled: true,
+        };
+        self.push(Id::Import, button, kind);
         let y = button.bottom() + 8.0;
         let site = strings.theme_site;
         let line = strings.drop_themes.replace("{}", site);
@@ -292,15 +300,17 @@ impl Panel {
         self.go(View::Page(page), out);
     }
 
-    /// Whether keys go to the panel. In a small window its `frame` leaves no terminal to see, so
-    /// nobody could type there.
+    /// Nobody could type in a terminal that the panel hides.
     pub fn has_keys(&self, frame: RectF) -> bool {
-        self.open && (self.holds_keys || frame.x <= MARGIN)
+        self.open && (self.holds_keys || hides_terminal(frame))
     }
 
-    /// Gives the keyboard to the panel, or to the terminal. A theme on trial stays, so people can
-    /// see it at work.
-    pub fn hold_keys(&mut self, holds: bool) {
+    /// Gives the keyboard to the panel, or to the terminal if it can be seen. A theme on trial
+    /// stays, so people can see it at work.
+    pub fn hold_keys(&mut self, holds: bool, frame: RectF) {
+        if hides_terminal(frame) {
+            return;
+        }
         self.holds_keys = holds;
         if !holds {
             self.recording = None;
@@ -469,8 +479,11 @@ impl Panel {
             View::Page(page) => {
                 let button = column.row(BUTTON).inset(BLEED, 0.0);
                 let restored = with_page(page, model.settings, &Settings::default());
-                let id = (restored != *model.settings).then_some(Id::ResetPage);
-                column.push(id, button, Kind::Button(strings.reset_page));
+                let kind = Kind::Button {
+                    label: strings.reset_page,
+                    enabled: restored != *model.settings,
+                };
+                column.push(Id::ResetPage, button, kind);
             }
             View::Fonts | View::Shells => {}
         }
@@ -668,6 +681,10 @@ impl Panel {
         model: &UiModel,
         out: &mut Response,
     ) {
+        let kind = layout.item(id).map(|item| &item.kind);
+        if matches!(kind, Some(Kind::Button { enabled: false, .. })) {
+            return;
+        }
         match id {
             Id::ClosePanel => self.close(out),
             Id::Back => self.back(out),

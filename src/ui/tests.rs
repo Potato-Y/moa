@@ -465,7 +465,6 @@ fn the_keyboard_moves_between_the_panel_and_the_terminal() {
         assert_eq!(app.chord(0, VK_A).consumed, to_panel, "way {index}");
         assert!(app.ui.panel_open(), "way {index}");
     }
-    // It starts in the panel again.
     app.ui.close_panel();
     assert!(!app.ui.panel_has_keys());
     assert!(!app.ui.switch_keys());
@@ -484,6 +483,22 @@ fn a_panel_over_the_whole_window_keeps_the_keyboard() {
     assert!(app.ui.panel_has_keys());
     app.ui.size.width = SIZE.width;
     assert!(!app.ui.panel_has_keys());
+}
+
+#[test]
+fn a_wider_window_leaves_the_keyboard_where_it_was() {
+    let mut app = App::open(Page::Shortcuts);
+    app.keys(&[VK_RETURN]);
+    app.ui.size.width = 480.0;
+    // Neither can do anything while there is no terminal to see.
+    assert!(app.ui.switch_keys());
+    app.click((3.0, 300.0));
+    app.ui.size.width = SIZE.width;
+    assert!(app.ui.panel_has_keys());
+    // It is still recording.
+    app.chord(Mods::CTRL | Mods::ALT, VK_J);
+    let chord = app.state.settings.keys.chord(ACTIONS[0].action);
+    assert_eq!(chord, Chord::parse("ctrl+alt+j"));
 }
 
 #[test]
@@ -558,17 +573,14 @@ fn the_pages_together_hold_every_setting() {
 #[test]
 fn a_page_goes_back_to_its_defaults() {
     for page in [Page::Look, Page::Terminal, Page::Shortcuts] {
-        let button = |app: &App| {
-            let layout = app.ui.panel_layout(&app.state.model()).unwrap();
-            layout.item(Id::ResetPage).map(|item| item.rect.center())
-        };
         // Nothing to go back from.
         let mut app = App::open(page);
         app.state.settings.theme = "moa Light".into();
-        assert_eq!(button(&app), None, "{page:?}");
+        app.click_on(Id::ResetPage);
+        assert_eq!(app.actions, [], "{page:?}");
 
         app.state.settings = all_changed();
-        app.click(button(&app).unwrap());
+        app.click_on(Id::ResetPage);
         assert_eq!(app.actions, [UiAction::ResetPage(page)]);
 
         let mut app = App::open(page);
@@ -584,6 +596,51 @@ fn a_page_goes_back_to_its_defaults() {
             }
         }
         assert_eq!(app.actions, [UiAction::ResetPage(page)]);
+    }
+}
+
+#[test]
+fn a_second_enter_on_a_restored_page_does_nothing() {
+    for page in [Page::Look, Page::Terminal, Page::Shortcuts] {
+        let mut app = App::open(page);
+        app.state.settings = all_changed();
+        let focused = |app: &App| {
+            let layout = app.ui.panel_layout(&app.state.model()).unwrap();
+            app.ui.panel.focus_rect(&layout).unwrap().0
+        };
+        while focused(&app) != Id::ResetPage {
+            app.keys(&[VK_TAB]);
+        }
+        app.keys(&[VK_RETURN]);
+        let restored = with_page(page, &app.state.settings, &Settings::default());
+        app.state.settings = restored.clone();
+        let view = app.ui.panel.view_index();
+        app.keys(&[VK_RETURN, VK_SPACE]);
+        assert_eq!(app.ui.panel.view_index(), view, "{page:?}");
+        assert_eq!(focused(&app), Id::ResetPage, "{page:?}");
+        app.click_on(Id::ResetPage);
+        // Nothing is recording this.
+        app.chord(Mods::CTRL | Mods::ALT, VK_K);
+        assert_eq!(app.state.settings, restored, "{page:?}");
+        assert_eq!(app.actions, [UiAction::ResetPage(page)]);
+    }
+}
+
+#[test]
+fn a_button_with_nothing_to_do_does_not_light_up() {
+    let gfx = gfx();
+    for (font_size, lights_up) in [(20.0, true), (12.0, false)] {
+        let mut app = App::open(Page::Look);
+        app.state.settings.font_size = font_size;
+        let at = app.find(Id::ResetPage);
+        let start = Instant::now();
+        app.paint(&gfx, start);
+        app.paint(&gfx, start + millis(500));
+        let before = gfx.pixels().unwrap();
+        app.pointer(PointerKind::Move, at);
+        app.paint(&gfx, start + millis(510));
+        app.paint(&gfx, start + millis(1000));
+        assert_eq!(gfx.pixels().unwrap() != before, lights_up);
     }
 }
 
@@ -855,6 +912,30 @@ fn a_question_comes_back_after_another_banner() {
     assert_eq!(shown(&app), Some(update_question().text));
     assert!(app.paint(&gfx, start + millis(6_510)));
     assert!(!app.paint(&gfx, start + millis(6_800)));
+}
+
+#[test]
+fn a_question_waits_behind_another_banner() {
+    let gfx = gfx();
+    let mut app = App::new();
+    let start = Instant::now();
+    app.ui.show_banner(Banner {
+        text: "Restored the defaults".into(),
+        buttons: vec![("Undo".into(), BannerAction::Undo)],
+        kind: BannerKind::Info,
+    });
+    app.paint(&gfx, start);
+    app.ui.show_banner(update_question());
+    app.paint(&gfx, start + millis(5_900));
+    assert!(app.ui.offers(BannerAction::Undo));
+    app.paint(&gfx, start + millis(6_100));
+    assert!(app.paint(&gfx, start + millis(6_500)));
+    assert!(app.ui.offers(BannerAction::Update));
+
+    // Nothing waits for a banner that is on its way out.
+    app.ui.withdraw_banner(BannerAction::Update);
+    app.ui.show_banner(update_question());
+    assert!(app.ui.offers(BannerAction::Update));
 }
 
 #[test]

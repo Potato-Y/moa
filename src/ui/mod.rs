@@ -236,7 +236,6 @@ pub enum UiAction {
     EndPreview,
     ImportThemes,
     RemoveTheme(String),
-    /// Everything on this page goes back to its default.
     ResetPage(Page),
     OpenThemeSite,
     PickStartFolder,
@@ -431,7 +430,6 @@ impl Ui {
         self.panel.open
     }
 
-    /// Whether keys go to the panel and not to the terminal.
     pub fn panel_has_keys(&self) -> bool {
         self.panel.has_keys(Panel::frame(self.size, 0.0))
     }
@@ -441,7 +439,7 @@ impl Ui {
         if self.panel.open {
             let to_panel = !self.panel_has_keys();
             self.panel.ring |= to_panel;
-            self.panel.hold_keys(to_panel);
+            self.panel.hold_keys(to_panel, Panel::frame(self.size, 0.0));
         }
         self.panel.open
     }
@@ -470,9 +468,15 @@ impl Ui {
         out
     }
 
-    /// Replaces the current banner.
+    /// Replaces the current banner, but a question waits until any other kind is gone.
     pub fn show_banner(&mut self, banner: Banner) {
         let is_question = banner.kind == BannerKind::Question;
+        let goes_first =
+            |shown: &ShownBanner| !shown.leaving && shown.banner.kind != BannerKind::Question;
+        if is_question && self.banner.as_ref().is_some_and(goes_first) {
+            self.waiting = Some(banner);
+            return;
+        }
         let old = self.banner.replace(ShownBanner::new(banner));
         if is_question {
             self.waiting = None;
@@ -482,6 +486,14 @@ impl Ui {
         {
             self.waiting = Some(old.banner);
         }
+    }
+
+    /// Whether a banner shows this button.
+    pub fn offers(&self, action: BannerAction) -> bool {
+        self.banner.as_ref().is_some_and(|shown| {
+            let mut buttons = shown.banner.buttons.iter();
+            !shown.leaving && buttons.any(|(_, offered)| *offered == action)
+        })
     }
 
     /// Takes back a banner whose button makes no sense any more.
@@ -535,9 +547,9 @@ impl Ui {
                 let panel = Panel::frame(self.size, titlebar::height(model));
                 if self.hover.is_none() || matches!(self.hover, Some((Id::Tab(_) | Id::NewTab, _)))
                 {
-                    self.panel.hold_keys(false);
+                    self.panel.hold_keys(false, panel);
                 } else if panel.contains(x, y) {
-                    self.panel.hold_keys(true);
+                    self.panel.hold_keys(true, panel);
                 }
                 if let Some((id, part)) = self.hover {
                     self.tip_done = true;
