@@ -464,6 +464,7 @@ impl State {
 
     pub fn select_tab(&mut self, index: usize) {
         if index != self.scene.active && index < self.tabs.len() {
+            self.pointer.motion_at = None;
             self.focus(false);
             self.show_tab(index);
         }
@@ -956,6 +957,7 @@ impl State {
             self.save();
         }
         self.drag_on(now);
+        self.report_motion(now);
         let composition = self.composition.as_ref().and_then(Composition::wake_at);
         self.redraw |= due(self.animate_at)
             || due(self.ui.wake_at())
@@ -1002,6 +1004,7 @@ impl State {
             self.more_output.then_some(now),
             self.save_at,
             self.pointer.drag_at,
+            self.pointer.motion_at,
         ];
         let next = drawing.iter().chain(&always).flatten().min()?;
         Some(next.saturating_duration_since(now))

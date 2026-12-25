@@ -19,6 +19,9 @@ use windows::Win32::UI::{
 
 /// How fast a selection grows while the pointer is above or below the grid. One line each.
 const SCROLL_STEP: Duration = Duration::from_millis(40);
+/// How often a program hears that the pointer moved. Programs read reports far slower than a hand
+/// can cause them, and whatever else they are sent waits behind those reports.
+const MOTION_STEP: Duration = Duration::from_millis(16);
 
 /// Who the buttons belong to from the first press until all of them are up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -44,6 +47,9 @@ pub struct Pointer {
     wheel: (f32, f32),
     /// When to extend the selection again although the pointer rests.
     pub drag_at: Option<Instant>,
+    /// When to report a move that came too soon after the last one.
+    pub motion_at: Option<Instant>,
+    last_motion: Option<Instant>,
     /// `None` where the terminal decides.
     pub shape: Option<PointerShape>,
 }
@@ -222,19 +228,39 @@ impl State {
     pub fn pointer_move(&mut self, at: (f32, f32)) {
         self.pointer.at = at;
         if self.tell_interface(PointerKind::Move, 0) {
+            self.pointer.motion_at = None;
             return;
         }
         match self.pointer.drag {
             Drag::None | Drag::Program => {
-                let button = self.pointer.held.first().copied();
-                self.tell_program(MouseAction::Motion, button);
+                let next = self.pointer.last_motion.map(|last| last + MOTION_STEP);
+                self.pointer.motion_at = next.or(Some(Instant::now()));
+                self.report_motion(Instant::now());
             }
             Drag::Selection => self.drag_selection(),
             _ => {}
         }
     }
 
+    /// Reports the latest move once its time has come.
+    pub fn report_motion(&mut self, now: Instant) {
+        if self.pointer.motion_at.is_some_and(|at| at <= now) {
+            self.pointer.motion_at = None;
+            self.pointer.last_motion = Some(now);
+            let button = self.pointer.held.first().copied();
+            self.tell_program(MouseAction::Motion, button);
+        }
+    }
+
+    /// Reports a waiting move now, because something is about to follow it.
+    fn finish_motion(&mut self) {
+        if let Some(at) = self.pointer.motion_at {
+            self.report_motion(at);
+        }
+    }
+
     pub fn pointer_down(&mut self, button: MouseButton, at: (f32, f32)) {
+        self.finish_motion();
         self.pointer.at = at;
         let clicks = self.pointer.count_clicks(button);
         let interface = self.tell_interface(PointerKind::Down(button), clicks);
@@ -269,6 +295,7 @@ impl State {
     }
 
     pub fn pointer_up(&mut self, button: MouseButton, at: (f32, f32)) {
+        self.finish_motion();
         self.pointer.at = at;
         self.tell_interface(PointerKind::Up(button), 0);
         self.pointer.held.retain(|held| *held != button);
@@ -299,6 +326,7 @@ impl State {
 
     /// The pointer left the window, or another window took it.
     pub fn pointer_leave(&mut self) {
+        self.finish_motion();
         let drag = std::mem::take(&mut self.pointer.drag);
         for button in std::mem::take(&mut self.pointer.held) {
             if drag == Drag::Program {
@@ -338,6 +366,7 @@ impl State {
 
     /// `notches` go sideways to the right and up, away from people.
     pub fn wheel(&mut self, notches: (f32, f32), at: (f32, f32)) {
+        self.finish_motion();
         self.pointer.at = at;
         if notches.1 != 0.0 && self.tell_interface(PointerKind::Wheel(notches.1), 0) {
             return;
