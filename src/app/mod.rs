@@ -175,7 +175,9 @@ impl App {
         let visible = !self.state.borrow().wants_drawing() || window::is_visible(self.window);
         if visible && self.state.borrow().wants_drawing() {
             self.state.borrow_mut().draw();
-            self.move_candidates();
+            if self.state.borrow().composition.is_some() {
+                self.move_candidates();
+            }
         }
         self.state.borrow().sleep(visible)
     }
@@ -215,12 +217,14 @@ impl App {
             Effect::TerminalMenu => self.terminal_menu(),
             Effect::MainMenu { x, y } => self.main_menu((x, y)),
             Effect::ImportThemes => {
+                let _ticking = self.keep_ticking();
                 let files = dialogs::pick_files(self.window, strings.themes_file_dialog);
                 if !files.is_empty() {
                     self.state.borrow_mut().import_themes(&files);
                 }
             }
             Effect::PickStartFolder => {
+                let _ticking = self.keep_ticking();
                 let folder = dialogs::pick_folder(self.window, strings.folder_dialog);
                 if folder.is_some() {
                     let mut state = self.state.borrow_mut();
@@ -483,4 +487,75 @@ fn preview(text: &str) -> String {
         lines.push("…".into());
     }
     lines.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use windows::Win32::{
+        Foundation::{POINT, RECT},
+        Graphics::Gdi::ClientToScreen,
+        UI::WindowsAndMessaging::{GetWindowRect, SW_SHOWNOACTIVATE},
+    };
+
+    fn step_until(app: &App, what: &str, done: impl Fn() -> bool) {
+        let started = Instant::now();
+        while !done() {
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "waited for {what}"
+            );
+            assert!(app.step(Some(Duration::from_millis(10))));
+        }
+    }
+
+    #[test]
+    fn the_window_draws_and_goes_on_with_a_new_device() {
+        let folder = env::temp_dir().join(format!("moa-device-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let args = Args {
+            config_dir: Some(folder.clone()),
+            dir: None,
+            command: Some("cmd.exe /k prompt $G".into()),
+        };
+        let app = App::open(args, SW_SHOWNOACTIVATE).unwrap();
+        let prompt = || {
+            let lines = app.frame().unwrap().lines;
+            lines
+                .iter()
+                .any(|line| line.cells[0].text == crate::model::CellText::Char('>'))
+        };
+        step_until(&app, "the prompt", prompt);
+
+        let (mut outer, mut inner) = (RECT::default(), POINT::default());
+        unsafe {
+            GetWindowRect(app.window(), &mut outer).unwrap();
+            let _ = ClientToScreen(app.window(), &mut inner);
+        }
+        assert_eq!(
+            inner.y, outer.top,
+            "the bar takes the place of the title bar"
+        );
+
+        let (before, grid) = (app.presented(), app.grid());
+        app.state.borrow_mut().lose_graphics();
+        step_until(&app, "a frame", || app.presented() > before);
+        assert_eq!(app.grid(), grid);
+        assert!(prompt());
+
+        let _ = unsafe { DestroyWindow(app.window()) };
+        while app.step(None) {}
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_dialog_shows_the_beginning_of_a_paste() {
+        assert_eq!(preview("one\r\n\ttwo"), "one\n two");
+        let long = format!("{}\n{}", "가".repeat(81), "x\n".repeat(9));
+        let shown = preview(&long);
+        assert!(shown.starts_with(&format!("{}…\nx\n", "가".repeat(80))));
+        assert!(shown.ends_with("x\n…"));
+        assert_eq!(shown.lines().count(), 7);
+    }
 }

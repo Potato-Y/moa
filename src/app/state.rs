@@ -1059,7 +1059,7 @@ impl State {
     }
 
     /// Everything that belongs to the lost device goes, and `draw` makes it again.
-    fn lose_graphics(&mut self) {
+    pub fn lose_graphics(&mut self) {
         self.graphics = None;
         self.graphics_at = Some(Instant::now());
         self.redraw = true;

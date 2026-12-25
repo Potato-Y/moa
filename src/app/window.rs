@@ -332,11 +332,7 @@ impl App {
         }
         match message {
             WM_NCCALCSIZE if wparam.0 != 0 => {
-                return Some(self.client_area(
-                    unsafe { &mut *(lparam.0 as *mut RECT) },
-                    wparam,
-                    lparam,
-                ));
+                return Some(self.client_area(wparam, lparam));
             }
             WM_NCHITTEST => return self.hit_test(point(lparam)),
             WM_GETMINMAXINFO => {
@@ -422,7 +418,10 @@ impl App {
                 let result = unsafe { DefWindowProcW(self.window, message, wparam, LPARAM(shown)) };
                 return Some(result.0);
             }
-            WM_IME_STARTCOMPOSITION => self.move_candidates(),
+            WM_IME_STARTCOMPOSITION => {
+                self.candidates.set(None);
+                self.move_candidates();
+            }
             WM_IME_COMPOSITION => {
                 self.on_composition(lparam.0 as u32);
                 self.settle();
@@ -511,12 +510,15 @@ impl App {
 impl App {
     /// The client area takes the place of the title bar. The other borders stay outside of it, so
     /// that people can grab them.
-    fn client_area(&self, area: &mut RECT, wparam: WPARAM, lparam: LPARAM) -> isize {
+    fn client_area(&self, wparam: WPARAM, lparam: LPARAM) -> isize {
         if self.before_full_screen.get().is_some() {
             return 0;
         }
-        let top = area.top;
+        // Windows writes here too, so no reference may live across the call.
+        let shared = lparam.0 as *mut RECT;
+        let top = unsafe { (*shared).top };
         let result = unsafe { DefWindowProcW(self.window, WM_NCCALCSIZE, wparam, lparam) };
+        let mut area = unsafe { *shared };
         area.top = top;
         if unsafe { IsZoomed(self.window) }.as_bool() {
             // A maximized window reaches past the screen by its border.
@@ -546,6 +548,7 @@ impl App {
                 area.right -= TASKBAR_EDGE;
             }
         }
+        unsafe { *shared = area };
         result.0
     }
 
@@ -947,14 +950,8 @@ impl App {
 
     /// Keeps the list of candidates next to the composition without covering it.
     pub(super) fn move_candidates(&self) {
-        let area = {
-            let mut state = self.state.borrow_mut();
-            if state.composition.is_none() {
-                self.candidates.set(None);
-                return;
-            }
-            state.composition_area()
-        };
+        // Before the first letter this is the cursor.
+        let area = self.state.borrow_mut().composition_area();
         let Some(area) = area.filter(|area| self.candidates.get() != Some(*area)) else {
             return;
         };
