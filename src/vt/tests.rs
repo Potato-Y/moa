@@ -200,6 +200,48 @@ mod terminal {
     }
 
     #[test]
+    fn images_follow_the_text_and_play() {
+        let red = "/wAA";
+        let blue = "AAD/";
+        let (mut terminal, output) = terminal(&format!(
+            "\r\n\x1b_Ga=T,f=24,s=1,v=1,i=7,q=2,c=2,r=1,z=-1;{red}\x1b\\"
+        ));
+        let first = terminal.frame().images[0];
+        assert_eq!((first.col, first.row), (0, 1));
+        assert_eq!((first.width, first.height), (20, 20));
+        assert_eq!(first.layer, ImageLayer::BelowText);
+        assert_eq!(terminal.image(first.image).unwrap().rgba, [255, 0, 0, 255]);
+        assert_eq!(terminal.animate(), None);
+
+        terminal.write(b"\x1b[5;1H\r\n");
+        assert_eq!(terminal.frame().images[0].row, 0);
+        terminal.write(b"\n\n");
+        assert_eq!(terminal.frame().images, []);
+        terminal.scroll_lines(-1);
+        assert_eq!(terminal.frame().images.len(), 0);
+        terminal.scroll_lines(-1);
+        assert_eq!(terminal.frame().images[0].row, 0);
+
+        terminal.write(format!("\x1b_Ga=f,f=24,s=1,v=1,i=7,z=40,q=2;{blue}\x1b\\").as_bytes());
+        terminal.write(b"\x1b_Ga=a,i=7,r=1,z=40,s=3,v=1,q=2\x1b\\");
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..8 {
+            std::thread::sleep(terminal.animate().unwrap());
+            terminal.animate();
+            let image = terminal.frame().images[0].image;
+            seen.insert(terminal.image(image).unwrap().rgba);
+        }
+        assert_eq!(seen.len(), 2);
+        assert!(output.try_recv().is_err());
+
+        // Claims 100,000 by 100,000 pixels in a few bytes.
+        let bomb = "iVBORw0KGgoAAAANSUhEUgABhqAAAYagCAYAAACoUgvIAAAADklEQVR4nGP4z8AAQg0AD3oDfnfpf5cAAAAASUVORK5CYII=";
+        terminal.write(format!("\x1b_Ga=T,f=100,i=8;{bomb}\x1b\\").as_bytes());
+        let answer = messages(&output).concat();
+        assert!(answer.starts_with("\x1b_Gi=8;E"), "{answer:?}");
+    }
+
+    #[test]
     fn clipboard_can_be_written_but_not_read() {
         let (mut terminal, output) =
             terminal("\x1b]52;c;7ZWc6riA\x1b\\\x1b]52;c;?\x1b\\\x07\x1b]2;제목\x1b\\");

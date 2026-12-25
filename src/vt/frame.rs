@@ -9,7 +9,7 @@ const IMAGE_PLACEHOLDER: char = '\u{10EEEE}';
 
 impl Terminal {
     /// The screen as it should look now. Lines keep their allocations between calls, and only the
-    /// ones that changed are read again.
+    /// ones that changed are read again. Those are the ones marked dirty.
     pub fn frame(&mut self) -> &Frame {
         let render = self.host().render;
         if self.hold_left().is_none() {
