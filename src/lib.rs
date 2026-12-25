@@ -2,9 +2,9 @@
 
 pub mod keys;
 pub mod model;
+pub mod pty;
+pub mod render;
+pub mod session;
 pub mod settings;
 pub mod theme;
-pub mod pty;
-pub mod session;
 pub mod vt;
-pub mod render;

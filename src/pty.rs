@@ -231,8 +231,8 @@ struct Api {
     close: unsafe extern "system" fn(HPCON),
 }
 
-/// The pseudoconsole that ships with moa passes image sequences on. The one in older Windows
-/// versions drops them, but still runs programs.
+/// The pseudoconsole that ships with moa. The one in Windows is the last resort, because it drops
+/// images and loses parts of quick input.
 fn api() -> &'static Api {
     static API: OnceLock<Api> = OnceLock::new();
     API.get_or_init(|| {

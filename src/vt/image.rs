@@ -1,6 +1,6 @@
 //! Image pixels: out of the library for the renderer, and out of PNG data for the library.
 
-use super::{Terminal, ffi::*, read};
+use super::{IMAGE_STORAGE_BYTES, Terminal, ffi::*, read};
 use crate::model::{ImageKey, ImagePixels};
 use std::{ffi::c_void, ptr, slice, sync::Once};
 use windows::Win32::{
@@ -86,7 +86,8 @@ fn decode(png: &[u8], allocator: *const Allocator) -> windows::core::Result<Ghos
         let frame = decoder.GetFrame(0)?;
         let (mut width, mut height) = (0, 0);
         frame.GetSize(&mut width, &mut height)?;
-        if width > MAX_SIDE || height > MAX_SIDE {
+        let bytes = u64::from(width) * u64::from(height) * 4;
+        if width > MAX_SIDE || height > MAX_SIDE || bytes > IMAGE_STORAGE_BYTES {
             return Err(too_large());
         }
         let source = WICConvertBitmapSource(&GUID_WICPixelFormat32bppRGBA, &frame)?;
