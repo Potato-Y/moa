@@ -3,6 +3,8 @@
 //! `cargo run --example render_sample -- out.png` writes `out-96.png` and `out-168.png`.
 //! `cargo run --release --example render_sample -- --measure` prints drawing times.
 
+mod png;
+
 use moa::model::{
     Cell, CellText, CellWidth, Cursor, CursorShape, Frame, ImageKey, ImageLayer, ImagePixels, Line,
     PixelRect, Placement, Preedit, Rgb, Theme, Underline,
@@ -10,16 +12,7 @@ use moa::model::{
 use moa::render::{FontSettings, Gfx, GridPainter, PaintOptions, monospace_families};
 use std::path::Path;
 use std::time::Instant;
-use windows::Win32::Foundation::GENERIC_WRITE;
-use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA,
-    GUID_WICPixelFormat32bppRGBA, IWICImagingFactory, WICBitmapEncoderNoCache,
-    WICConvertBitmapSource,
-};
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
-};
-use windows::core::{HSTRING, Result};
+use windows::core::Result;
 
 const COLS: u16 = 96;
 
@@ -33,7 +26,7 @@ fn main() -> Result<()> {
     let out = Path::new(&argument).with_extension("");
     for dpi in [96, 168] {
         let path = format!("{}-{dpi}.png", out.display());
-        write_png(&path, &sample(dpi as f32)?)?;
+        png::write(path.as_ref(), &sample(dpi as f32)?)?;
         println!("{path}");
     }
     println!("monospace families: {}", monospace_families().join(", "));
@@ -418,34 +411,6 @@ fn picture(key: ImageKey) -> ImagePixels {
         width,
         height,
         rgba,
-    }
-}
-
-fn write_png(path: &str, image: &ImagePixels) -> Result<()> {
-    unsafe {
-        // Fails harmlessly when the thread is already set up.
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let wic: IWICImagingFactory =
-            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-        let bitmap = wic.CreateBitmapFromMemory(
-            image.width,
-            image.height,
-            &GUID_WICPixelFormat32bppRGBA,
-            image.width * 4,
-            &image.rgba,
-        )?;
-        let converted = WICConvertBitmapSource(&GUID_WICPixelFormat32bppBGRA, &bitmap)?;
-        let stream = wic.CreateStream()?;
-        stream.InitializeFromFilename(&HSTRING::from(path), GENERIC_WRITE.0)?;
-        let encoder = wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
-        encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
-        let mut frame = None;
-        encoder.CreateNewFrame(&mut frame, std::ptr::null_mut())?;
-        let frame = frame.unwrap();
-        frame.Initialize(None)?;
-        frame.WriteSource(&converted, std::ptr::null())?;
-        frame.Commit()?;
-        encoder.Commit()
     }
 }
 

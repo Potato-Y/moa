@@ -2,6 +2,8 @@
 //!
 //! `cargo run --example ui_sample -- <folder> [part of a name]` writes one PNG per state.
 
+mod png;
+
 use moa::model::{
     Cell, CellText, CellWidth, Cursor, Frame, ImagePixels, Line, Mods, Rgb, Scrollbar, Theme,
 };
@@ -11,18 +13,9 @@ use moa::theme;
 use moa::ui::*;
 use std::path::Path;
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::GENERIC_WRITE;
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COLOR_F};
-use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA,
-    GUID_WICPixelFormat32bppRGBA, IWICImagingFactory, WICBitmapEncoderNoCache,
-    WICConvertBitmapSource,
-};
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
-};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::core::{HSTRING, Result};
+use windows::core::Result;
 
 const CAPTION: SizeF = SizeF {
     width: 138.0,
@@ -45,7 +38,7 @@ fn main() -> Result<()> {
         let mut stage = Stage::new(size, dpi, look, &fonts)?;
         steps(&mut stage);
         let path = Path::new(&folder).join(format!("{name}.png"));
-        write_png(&path, &stage.settled()?)?;
+        png::write(&path, &stage.settled()?)?;
         println!("{}", path.display());
         Ok::<_, windows::core::Error>(())
     };
@@ -596,33 +589,5 @@ fn screen(theme: &Theme, cols: u16, rows: u16) -> Frame {
         lines,
         cursor,
         images: Vec::new(),
-    }
-}
-
-fn write_png(path: &Path, image: &ImagePixels) -> Result<()> {
-    unsafe {
-        // Fails harmlessly when the thread is already set up.
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        let wic: IWICImagingFactory =
-            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-        let bitmap = wic.CreateBitmapFromMemory(
-            image.width,
-            image.height,
-            &GUID_WICPixelFormat32bppRGBA,
-            image.width * 4,
-            &image.rgba,
-        )?;
-        let converted = WICConvertBitmapSource(&GUID_WICPixelFormat32bppBGRA, &bitmap)?;
-        let stream = wic.CreateStream()?;
-        stream.InitializeFromFilename(&HSTRING::from(path), GENERIC_WRITE.0)?;
-        let encoder = wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
-        encoder.Initialize(&stream, WICBitmapEncoderNoCache)?;
-        let mut frame = None;
-        encoder.CreateNewFrame(&mut frame, std::ptr::null_mut())?;
-        let frame = frame.unwrap();
-        frame.Initialize(None)?;
-        frame.WriteSource(&converted, std::ptr::null())?;
-        frame.Commit()?;
-        encoder.Commit()
     }
 }
