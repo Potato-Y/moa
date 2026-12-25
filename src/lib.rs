@@ -7,4 +7,5 @@ pub mod render;
 pub mod session;
 pub mod settings;
 pub mod theme;
+pub mod ui;
 pub mod vt;
