@@ -17,6 +17,7 @@ use windows::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
     System::Console::*,
     UI::{
+        HiDpi::GetDpiForWindow,
         Input::{Ime::*, KeyboardAndMouse::*},
         WindowsAndMessaging::*,
     },
@@ -486,6 +487,35 @@ fn the_terminal_can_be_used_next_to_the_open_panel() {
         expected += "글";
         running.expect("one", &expected);
     }
+}
+
+#[test]
+fn a_syllable_survives_a_window_that_gets_narrow() {
+    let running = Running::start("");
+    if !running.hangul() {
+        return;
+    }
+    let resize = |width: i32| {
+        let dpi = unsafe { GetDpiForWindow(running.window()) } as i32;
+        let (width, height) = (width * dpi / 96, 500 * dpi / 96);
+        let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+        unsafe { SetWindowPos(running.window(), None, 0, 0, width, height, flags) }.unwrap();
+        running.run_for(Duration::from_millis(100));
+    };
+    resize(1000);
+    running.app.run(Action::Settings);
+    running.key(VK_F6);
+    running.run_for(Duration::from_millis(100));
+    running.compose("한");
+    // The panel covers the terminal now and has the keyboard.
+    resize(420);
+    let off = unsafe { ImmGetContext(running.window()) };
+    assert!(off.is_invalid(), "the input method would take the letters");
+    running.expect("one", "한");
+    resize(1000);
+    running.compose("글");
+    running.complete();
+    running.expect("one", "한글");
 }
 
 #[test]
