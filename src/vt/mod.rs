@@ -30,6 +30,7 @@ const IMAGE_STORAGE_BYTES: u64 = 256 * 1024 * 1024;
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Requests {
     pub title_changed: bool,
+    /// The program rang the bell or sent a desktop notification.
     pub bell: bool,
     /// The latest text a program copied. Empty text clears the clipboard.
     pub clipboard: Option<String>,
@@ -127,6 +128,10 @@ impl Terminal {
             on_write_pty as WritePtyCallback as _,
         );
         terminal.set_pointer(GhosttyTerminalOption::BELL, on_bell as EventCallback as _);
+        terminal.set_pointer(
+            GhosttyTerminalOption::DESKTOP_NOTIFICATION,
+            on_desktop_notification as DesktopNotificationCallback as _,
+        );
         terminal.set_pointer(
             GhosttyTerminalOption::TITLE_CHANGED,
             on_title_changed as EventCallback as _,
@@ -382,6 +387,15 @@ extern "C" fn on_write_pty(_: *mut ffi::Terminal, host: *mut c_void, data: *cons
 
 extern "C" fn on_bell(_: *mut ffi::Terminal, host: *mut c_void) {
     unsafe { (*host.cast::<Host>()).requests.bell = true };
+}
+
+/// Agents notify a terminal they know by name where they ring the bell of others.
+extern "C" fn on_desktop_notification(
+    terminal: *mut ffi::Terminal,
+    host: *mut c_void,
+    _: *const c_void,
+) {
+    on_bell(terminal, host);
 }
 
 extern "C" fn on_title_changed(_: *mut ffi::Terminal, host: *mut c_void) {

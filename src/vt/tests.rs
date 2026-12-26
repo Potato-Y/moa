@@ -254,6 +254,16 @@ mod terminal {
     }
 
     #[test]
+    fn a_notification_rings_like_the_bell() {
+        let rings = |input: &str| terminal(input).0.take_requests().bell;
+        assert!(rings("\x07"));
+        assert!(rings("\x1b]9;Waiting for approval\x07"));
+        assert!(rings("\x1b]777;notify;Agent;Waiting for approval\x07"));
+        // A progress report, which programs send all the time.
+        assert!(!rings("\x1b]9;4;1;50\x07"));
+    }
+
+    #[test]
     fn clicks_select_words_and_lines() {
         let (mut terminal, _output) = terminal("hello 한글 world\r\nnext");
         let ms = Duration::from_millis;
