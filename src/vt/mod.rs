@@ -16,13 +16,17 @@ use ffi::*;
 use std::{
     ffi::{c_int, c_void},
     ptr,
-    sync::{Once, mpsc::Sender},
+    sync::{LazyLock, Once, mpsc::Sender},
     time::{Duration, Instant},
 };
 
 pub use input::Paste;
 
-pub const VERSION: &str = concat!("moa ", env!("CARGO_PKG_VERSION"));
+/// What moa calls itself to programs, because they draw pictures only in terminals whose name they
+/// know, and the engine is Ghostty's. The version is the Ghostty release that the engine contains,
+/// so it changes together with the engine in `scripts/setup.ps1`.
+pub(crate) const TERM_PROGRAM: &str = "ghostty";
+pub(crate) const TERM_PROGRAM_VERSION: &str = "1.4.0";
 
 const IMAGE_STORAGE_BYTES: u64 = 256 * 1024 * 1024;
 
@@ -403,7 +407,9 @@ extern "C" fn on_title_changed(_: *mut ffi::Terminal, host: *mut c_void) {
 }
 
 extern "C" fn on_xtversion(_: *mut ffi::Terminal, _: *mut c_void) -> GhosttyString {
-    VERSION.into()
+    static ANSWER: LazyLock<String> =
+        LazyLock::new(|| format!("{TERM_PROGRAM} {TERM_PROGRAM_VERSION}"));
+    ANSWER.as_str().into()
 }
 
 extern "C" fn on_size(

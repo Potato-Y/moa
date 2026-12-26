@@ -203,7 +203,6 @@ fn output_reaches_the_frame() {
     use CellWidth::*;
     assert_eq!(widths, [Wide, Spacer, Wide, Spacer, Narrow]);
     assert_eq!(cells[2].text, CellText::Char('글'));
-    assert!(screen.contains("TERM_PROGRAM=moa"), "{screen}");
 
     let images = running.session.frame().images.clone();
     assert_eq!(images.len(), 2, "{images:?}");
@@ -252,6 +251,15 @@ fn a_picture_appears_on_its_placeholders() {
     let picture = running.session.image(images[0].image).unwrap();
     assert_eq!(picture.rgba[..8], [1, 2, 3, 255, 4, 5, 6, 255]);
     assert!(running.screen().contains("\nleft      right\n"));
+}
+
+#[test]
+fn a_program_that_asks_hears_the_name_in_its_environment() {
+    let mut running = Running::child("name");
+    running.until_text("done");
+    let screen = running.screen();
+    assert!(screen.contains("answer=ghostty 1.4.0\n"), "{screen}");
+    assert!(screen.contains("environment=ghostty 1.4.0\n"), "{screen}");
 }
 
 #[test]
@@ -522,7 +530,6 @@ fn child() {
     match role.as_str() {
         "show" => {
             println!("\x1b[2J\x1b[H한글.");
-            println!("TERM_PROGRAM={}", env::var("TERM_PROGRAM").unwrap());
             println!("\x1b_Ga=T,f=24,s=2,v=1,i=1,q=2;AQIDBAUG\x1b\\");
             println!("\x1b_Ga=T,f=100,i=2,q=2;{PNG}\x1b\\");
             println!("done");
@@ -541,6 +548,20 @@ fn child() {
                 let cells = marks.map(|col| format!("\u{10EEEE}{row}{col}")).concat();
                 println!("left \x1b[38;2;1;2;3m{cells}\x1b[39m right");
             }
+            println!("done");
+            read();
+        }
+        "name" => {
+            println!("\x1b[2J\x1b[H\x1b[>q");
+            let mut answer = String::new();
+            while !answer.ends_with("\x1b\\") {
+                answer += &String::from_utf16_lossy(&read());
+            }
+            let name = answer.trim_start_matches("\x1bP>|");
+            println!("answer={}", name.trim_end_matches("\x1b\\"));
+            let variable = |name| env::var(name).unwrap();
+            let version = variable("TERM_PROGRAM_VERSION");
+            println!("environment={} {version}", variable("TERM_PROGRAM"));
             println!("done");
             read();
         }

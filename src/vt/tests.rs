@@ -177,9 +177,7 @@ mod terminal {
         terminal.write(b"\x1b[?996n\x1b[>q\x1b[c\x1b[14t");
         assert_eq!(
             messages(&output),
-            [format!(
-                "\x1b[?997;2n\x1bP>|{VERSION}\x1b\\\x1b[?62;22c\x1b[4;100;200t"
-            )]
+            ["\x1b[?997;2n\x1bP>|ghostty 1.4.0\x1b\\\x1b[?62;22c\x1b[4;100;200t"]
         );
     }
 
