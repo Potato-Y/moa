@@ -32,7 +32,7 @@ use state::{Effect, State};
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
-    env, io, iter,
+    env, io,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     path::{Path, PathBuf},
     process::Command,
@@ -54,10 +54,11 @@ use windows::{
             Shell::{SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW, ShellExecuteExW},
             WindowsAndMessaging::{
                 DestroyWindow, DispatchMessageW, FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO,
-                FlashWindowEx, IDCANCEL, IDOK, MB_OK, MESSAGEBOX_RESULT, MSG, MWMO_INPUTAVAILABLE,
-                MsgWaitForMultipleObjectsEx, PEEK_MESSAGE_REMOVE_TYPE, PM_QS_POSTMESSAGE,
-                PM_REMOVE, PeekMessageW, QS_ALLINPUT, SHOW_WINDOW_CMD, SW_SHOWNORMAL,
-                TranslateMessage, WINDOWPLACEMENT, WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN,
+                FlashWindowEx, GetQueueStatus, IDCANCEL, IDOK, MB_OK, MESSAGEBOX_RESULT, MSG,
+                MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PEEK_MESSAGE_REMOVE_TYPE,
+                PM_QS_POSTMESSAGE, PM_REMOVE, PeekMessageW, QS_ALLINPUT, QS_POSTMESSAGE,
+                SHOW_WINDOW_CMD, SW_SHOWNORMAL, TranslateMessage, WINDOWPLACEMENT, WM_KEYDOWN,
+                WM_QUIT, WM_SYSKEYDOWN,
             },
         },
     },
@@ -167,8 +168,9 @@ impl App {
             if message.message == WM_KEYDOWN || message.message == WM_SYSKEYDOWN {
                 // The character of a key lines up behind everything posted before it. With that out
                 // of the way, the key finds its own character and nobody else's.
-                let posted = || peek(PM_REMOVE | PM_QS_POSTMESSAGE);
-                self.later.borrow_mut().extend(iter::from_fn(posted));
+                while let Some(message) = posted() {
+                    self.later.borrow_mut().push_back(message);
+                }
             }
             unsafe {
                 let _ = TranslateMessage(&message);
@@ -178,7 +180,7 @@ impl App {
         let sleep = [self.tick(), limit].into_iter().flatten().min();
         // Rounded up, because waking too early only means going to sleep again.
         let sleep = sleep.map_or(u32::MAX, |sleep| sleep.as_micros().div_ceil(1000) as u32);
-        if sleep > 0 {
+        if sleep > 0 && self.later.borrow().is_empty() {
             let wake = HANDLE(self.wake.as_raw_handle());
             unsafe {
                 MsgWaitForMultipleObjectsEx(Some(&[wake]), sleep, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
@@ -576,6 +578,19 @@ fn peek(options: PEEK_MESSAGE_REMOVE_TYPE) -> Option<MSG> {
     let mut message = MSG::default();
     let found = unsafe { PeekMessageW(&mut message, None, 0, 0, options) };
     found.as_bool().then_some(message)
+}
+
+/// The next posted message, or `None` when there is none. `PeekMessageW` also finds nothing when
+/// it has just delivered a message that another thread sent, so the status has to agree.
+fn posted() -> Option<MSG> {
+    // The status alone may promise a message that never comes.
+    for _ in 0..1000 {
+        let message = peek(PM_REMOVE | PM_QS_POSTMESSAGE);
+        if message.is_some() || unsafe { GetQueueStatus(QS_POSTMESSAGE) } >> 16 == 0 {
+            return message;
+        }
+    }
+    None
 }
 
 /// The beginning of a text, for a dialog.

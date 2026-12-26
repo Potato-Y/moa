@@ -538,6 +538,50 @@ fn text_and_enters_from_another_program_keep_their_order() {
 }
 
 #[test]
+fn text_and_enters_keep_their_order_while_others_send_messages() {
+    let running = Running::start("");
+    let window = running.window().0 as usize;
+    // Ends with the window.
+    std::thread::spawn(move || {
+        let window = HWND(window as _);
+        while unsafe { IsWindow(Some(window)) }.as_bool() {
+            unsafe { SendMessageW(window, WM_NULL, None, None) };
+        }
+    });
+    let mut expected = String::new();
+    for _ in 0..30 {
+        for line in ["가", "나다", "라"] {
+            running.post(line);
+            running.key(VK_RETURN);
+        }
+        expected += "가\r나다\r라\r";
+        running.until("a round", || {
+            running.received("one").len() >= expected.len()
+        });
+    }
+    running.expect("one", &expected);
+}
+
+#[test]
+fn text_and_enters_that_arrive_during_a_key_keep_their_order() {
+    let running = Running::start("");
+    let window = running.window().0 as usize;
+    std::thread::spawn(move || {
+        let window = HWND(window as _);
+        let post = |message, key: usize, info| {
+            unsafe { PostMessageW(Some(window), message, WPARAM(key), LPARAM(info)) }.unwrap();
+        };
+        for _ in 0..500 {
+            post(WM_CHAR, 'x' as usize, 1);
+            post(WM_KEYDOWN, VK_RETURN.0.into(), 0x001C_0001);
+            // Goes on when the window looks for messages.
+            unsafe { SendMessageW(window, WM_NULL, None, None) };
+        }
+    });
+    running.expect("one", &"x\r".repeat(500));
+}
+
+#[test]
 fn a_tab_that_ends_leaves_a_syllable_in_another_alone() {
     let running = Running::start("");
     if !running.hangul() {

@@ -4,6 +4,7 @@ use super::{
     App,
     drop::DropTarget,
     input::{is_modifier, modifiers},
+    posted,
 };
 use crate::{
     model::{KeyAction, KeyInput, MouseButton, PixelRect},
@@ -806,20 +807,14 @@ impl App {
     /// The characters `TranslateMessage` queued for a key press.
     fn typed_with(&self, key_info: u32) -> Typed {
         let mut typed = Typed::default();
-        let mut message = MSG::default();
-        for (first, last) in [(WM_CHAR, WM_DEADCHAR), (WM_SYSCHAR, WM_SYSDEADCHAR)] {
-            while unsafe {
-                PeekMessageW(&mut message, Some(self.window), first, last, PM_REMOVE).as_bool()
-            } {
-                let unit = message.wParam.0 as u16;
-                if message.message == WM_DEADCHAR || message.message == WM_SYSDEADCHAR {
-                    typed.dead = true;
-                } else if message.lParam.0 as u32 == key_info {
-                    typed.units.push(unit);
-                } else {
-                    // Another program posted it, after this key.
-                    self.later.borrow_mut().push_back(message);
+        while let Some(message) = posted() {
+            match message.message {
+                WM_DEADCHAR | WM_SYSDEADCHAR => typed.dead = true,
+                WM_CHAR | WM_SYSCHAR if message.lParam.0 as u32 == key_info => {
+                    typed.units.push(message.wParam.0 as u16);
                 }
+                // Another program posted it, after this key.
+                _ => self.later.borrow_mut().push_back(message),
             }
         }
         typed
