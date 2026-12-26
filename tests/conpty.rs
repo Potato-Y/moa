@@ -173,9 +173,11 @@ fn bundle_console() {
     ONCE.call_once(|| {
         let exe = env::current_exe().unwrap();
         for file in ["conpty.dll", "OpenConsole.exe"] {
+            let source = Path::new(env!("OUT_DIR")).join(file);
             let target = exe.with_file_name(file);
-            if !target.exists() {
-                fs::copy(Path::new(env!("OUT_DIR")).join(file), target).unwrap();
+            // An earlier build may have left another version there.
+            if fs::read(&target).ok() != fs::read(&source).ok() {
+                fs::copy(source, target).unwrap();
             }
         }
     });
@@ -251,6 +253,31 @@ fn a_picture_appears_on_its_placeholders() {
     let picture = running.session.image(images[0].image).unwrap();
     assert_eq!(picture.rgba[..8], [1, 2, 3, 255, 4, 5, 6, 255]);
     assert!(running.screen().contains("\nleft      right\n"));
+}
+
+#[test]
+fn large_pictures_survive_console_calls() {
+    let mut running = Running::child("pictures");
+    running.until_text("done");
+    assert_eq!(running.screen().trim(), "done");
+    let images = running.session.frame().images.clone();
+    let mut ids: Vec<_> = images.iter().map(|image| image.image.id).collect();
+    ids.sort();
+    assert!(ids.iter().copied().eq(1..=PICTURES), "{ids:?}");
+    for image in images {
+        let picture = running.session.image(image.image).unwrap();
+        assert_eq!((picture.width, picture.height), PICTURE_SIZE);
+        let expected = picture_pixels(image.image.id).flat_map(|[_, r, g, b]| [r, g, b, 255]);
+        assert!(picture.rgba.iter().copied().eq(expected), "{image:?}");
+    }
+}
+
+const PICTURES: u32 = 8;
+const PICTURE_SIZE: (u32, u32) = (200, 150);
+
+/// Every pixel of every picture is different.
+fn picture_pixels(id: u32) -> impl Iterator<Item = [u8; 4]> {
+    (0..PICTURE_SIZE.0 * PICTURE_SIZE.1).map(move |n| (id << 16 | n).to_be_bytes())
 }
 
 #[test]
@@ -551,6 +578,17 @@ fn child() {
             println!("done");
             read();
         }
+        "pictures" => {
+            println!("\x1b[2J");
+            let writer = std::thread::spawn(write_pictures);
+            // Some consoles pass this on to the terminal as a question, in the middle of a picture.
+            while !writer.is_finished() {
+                let mut info = CONSOLE_SCREEN_BUFFER_INFO::default();
+                unsafe { GetConsoleScreenBufferInfo(console.1, &mut info) }.unwrap();
+            }
+            println!("done");
+            read();
+        }
         "name" => {
             println!("\x1b[2J\x1b[H\x1b[>q");
             let mut answer = String::new();
@@ -603,6 +641,24 @@ fn child() {
             }
         }
         other => panic!("no role {other}"),
+    }
+}
+
+fn write_pictures() {
+    let digits = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let (width, height) = PICTURE_SIZE;
+    for id in 1..=PICTURES {
+        let mut data = String::new();
+        for pixel in picture_pixels(id) {
+            let bits = u32::from_be_bytes(pixel) as usize;
+            data.extend([18, 12, 6, 0].map(|at| digits[bits >> at & 63] as char));
+        }
+        let mut out = format!("\x1b[H\x1b_Ga=T,f=24,s={width},v={height},i={id},q=2,m=1;\x1b\\");
+        for chunk in data.as_bytes().chunks(4096) {
+            out += &format!("\x1b_Gm=1;{}\x1b\\", str::from_utf8(chunk).unwrap());
+        }
+        out += "\x1b_Gm=0;\x1b\\";
+        stdout().write_all(out.as_bytes()).unwrap();
     }
 }
 
