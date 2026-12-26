@@ -5,6 +5,7 @@ use crate::model::CursorShape;
 use crate::render::Gfx;
 use crate::settings::{Bell, RightClick};
 use crate::theme;
+use crate::update::Release;
 use std::path::PathBuf;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -41,6 +42,7 @@ struct State {
     themes: Vec<ThemeEntry>,
     fonts: Vec<String>,
     shells: Vec<ShellEntry>,
+    update: Status,
     tabs: Vec<TabInfo>,
     active: usize,
     window: WindowState,
@@ -60,6 +62,7 @@ impl State {
             themes: &self.themes,
             fonts: &self.fonts,
             shells: &self.shells,
+            update: &self.update,
             window: self.window,
             korean: self.korean,
             reduce_motion: self.reduce_motion,
@@ -98,6 +101,7 @@ impl App {
                         command: command.into(),
                     })
                     .into(),
+                update: Status::Unknown,
                 tabs: Vec::new(),
                 active: 0,
                 window: WindowState {

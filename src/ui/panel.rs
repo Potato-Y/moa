@@ -15,6 +15,7 @@ use crate::{
     keys::{ACTIONS, Action, Chord},
     model::Mods,
     settings::Settings,
+    update::Status,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::core::Result;
@@ -85,6 +86,8 @@ pub struct Panel {
     recording: Option<Recording>,
     /// The row that got a new shortcut, and the action that lost it.
     taken: Option<(usize, Action)>,
+    /// What a look for a new version leaves empty, so nothing moves under the pointer.
+    looking_room: f32,
 }
 
 pub struct Layout {
@@ -275,6 +278,7 @@ impl Panel {
             search: Search::default(),
             recording: None,
             taken: None,
+            looking_room: 0.0,
         }
     }
 
@@ -339,6 +343,7 @@ impl Panel {
         self.search = Search::default();
         self.recording = None;
         self.taken = None;
+        self.looking_room = 0.0;
         self.scroll = 0.0;
         self.focus(None, out);
         self.reveal = true;
@@ -607,6 +612,34 @@ impl Panel {
                 let rect = column.row(ABOUT_ROW);
                 column.push(None, rect, Kind::About(version));
                 column.y += 8.0;
+                let (note, label) = match model.update {
+                    Status::Unknown => (None, strings.look_for_update),
+                    Status::Looking => (None, strings.looking),
+                    Status::Latest => (Some(strings.up_to_date.into()), strings.look_for_update),
+                    Status::Newer(release) => {
+                        let version = release.version().to_string();
+                        let note = strings.update_ready.replace("{}", &version);
+                        (Some(note), strings.open_download)
+                    }
+                    Status::Failed => (Some(strings.look_failed.into()), strings.look_for_update),
+                };
+                if let Some(note) = note {
+                    let height = text.height(&note, Type::Small, column.width);
+                    let rect = column.row(height).inset(BLEED, 0.0);
+                    column.push(None, rect, Kind::Note(note));
+                    column.y += 8.0;
+                }
+                let looking = *model.update == Status::Looking;
+                if looking {
+                    column.y += self.looking_room;
+                }
+                let button = column.row(BUTTON).inset(BLEED, 0.0);
+                let kind = Kind::Button {
+                    label,
+                    enabled: !looking,
+                };
+                column.push(Id::Update, button, kind);
+                column.y += 8.0;
                 let button = column.row(BUTTON).inset(BLEED, 0.0);
                 let kind = Kind::Button {
                     label: strings.copy_version,
@@ -631,7 +664,7 @@ impl Panel {
                 column.y += 8.0;
                 let height = text.height(strings.copyright, Type::Small, column.width);
                 let note = column.row(height).inset(BLEED, 0.0);
-                column.push(None, note, Kind::Note(strings.copyright));
+                column.push(None, note, Kind::Note(strings.copyright.into()));
             }
         }
     }
@@ -758,6 +791,16 @@ impl Panel {
                 out.actions.push(UiAction::ResetPage(self.page()));
             }
             Id::Site => out.actions.push(UiAction::OpenThemeSite),
+            Id::Update => {
+                if let Some(button) = layout.item(id) {
+                    let without = layout.viewport.y + ABOUT_ROW + 8.0;
+                    self.looking_room = button.rect.y - without;
+                }
+                out.actions.push(match model.update {
+                    Status::Newer(_) => UiAction::OpenDownload,
+                    _ => UiAction::LookForUpdate,
+                });
+            }
             Id::CopyVersion => out.actions.push(UiAction::CopyVersion),
             Id::Repository => out.actions.push(UiAction::OpenRepository),
             Id::Licenses => out.actions.push(UiAction::OpenLicenses),

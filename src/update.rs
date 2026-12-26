@@ -74,6 +74,17 @@ impl Release {
     }
 }
 
+/// What is known about newer versions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Status {
+    Unknown,
+    /// Somebody asked, and waits for the answer.
+    Looking,
+    Latest,
+    Newer(Release),
+    Failed,
+}
+
 /// Whether the setup program put this moa here. It would not replace any other.
 pub fn is_installed() -> bool {
     env::current_exe().is_ok_and(|program| program.with_file_name("unins000.exe").is_file())
@@ -98,9 +109,9 @@ pub fn is_due(config_dir: &Path) -> bool {
         .is_ok()
 }
 
-/// The newest release, when it is newer than this moa. Takes some seconds.
-pub fn newer() -> Option<Release> {
-    newer_in(&latest().ok()?)
+/// Finds `Latest`, `Newer`, or `Failed`. Takes some seconds.
+pub fn look() -> Status {
+    latest().map_or(Status::Failed, |json| read(&json))
 }
 
 fn latest() -> Result<HSTRING> {
@@ -115,10 +126,16 @@ fn latest() -> Result<HSTRING> {
     client.GetStringAsync(&Uri::CreateUri(LATEST)?)?.join()
 }
 
-fn newer_in(json: &HSTRING) -> Option<Release> {
-    let page = JsonObject::Parse(json).ok()?.GetNamedString(h!("html_url"));
-    let latest = Release::parse(&page.ok()?.to_string_lossy())?;
-    (latest.version > Version::parse(env!("CARGO_PKG_VERSION"))?).then_some(latest)
+fn read(json: &HSTRING) -> Status {
+    let page = JsonObject::Parse(json).and_then(|json| json.GetNamedString(h!("html_url")));
+    let latest = page
+        .ok()
+        .and_then(|page| Release::parse(&page.to_string_lossy()));
+    match (latest, Version::parse(env!("CARGO_PKG_VERSION"))) {
+        (Some(latest), Some(own)) if latest.version > own => Status::Newer(latest),
+        (Some(_), Some(_)) => Status::Latest,
+        _ => Status::Failed,
+    }
 }
 
 #[cfg(test)]
@@ -176,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_newer_release_is_found() {
+    fn an_answer_says_newer_latest_or_nothing() {
         let page = "https://github.com/someone/moa/releases/tag/v999.0.0";
         let json = r#"{
             "author": {"html_url": "https://github.com/a/b/releases/tag/v999.0.1"},
@@ -184,21 +201,24 @@ mod tests {
             "html_url": "https://github.com/someone/moa/releases/tag/v999.0.0",
             "assets": [{"html_url": "https://github.com/a/b/releases/tag/v999.0.3"}]
         }"#;
-        assert_eq!(newer_in(&json.into()), Release::parse(page));
-        let own = concat!("v", env!("CARGO_PKG_VERSION"));
+        let newer = Status::Newer(Release::parse(page).unwrap());
+        assert_eq!(read(&json.into()), newer);
+        for version in [concat!("v", env!("CARGO_PKG_VERSION")), "v0.0.1"] {
+            let json = json.replace("v999.0.0", version);
+            assert_eq!(read(&json.into()), Status::Latest, "{version}");
+        }
         for json in [
             "",
             "[]",
             "{}",
             &json[..json.len() - 1],
-            &json.replace("v999.0.0", own),
-            &json.replace("v999.0.0", "v0.0.1"),
+            &json.replace("v999.0.0", "v0.0"),
             r#"{"html_url": 1}"#,
             r#"{"html_url": null}"#,
             r#"{"html_url": "https://github.com/someone"}"#,
             r#"{"author": {"html_url": "https://github.com/a/b/releases/tag/v999.0.0"}}"#,
         ] {
-            assert_eq!(newer_in(&json.into()), None, "{json}");
+            assert_eq!(read(&json.into()), Status::Failed, "{json}");
         }
     }
 

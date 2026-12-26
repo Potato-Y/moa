@@ -95,7 +95,7 @@ pub enum Kind {
     /// The icon and the name of moa over this version.
     About(String),
     /// Quiet, over several lines if it has to.
-    Note(&'static str),
+    Note(String),
 }
 
 impl Item {

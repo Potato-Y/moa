@@ -13,7 +13,6 @@ mod input;
 mod shells;
 mod state;
 mod system;
-mod update;
 mod window;
 
 pub use args::Args;
@@ -601,10 +600,14 @@ mod tests {
         settings::Bell,
         theme,
         ui::{BannerAction, BannerKind, Page, Response, UiAction},
+        update::{self, Release, Status},
     };
     use std::{
         fs, mem, slice,
-        sync::{Mutex, mpsc::channel},
+        sync::{
+            Mutex,
+            mpsc::{Sender, channel},
+        },
         thread,
     };
     use windows::{
@@ -1059,17 +1062,19 @@ mod tests {
         leave_the_desktop();
         let (app, folder) = open("update");
         let offers = || app.state.borrow().ui.offers(BannerAction::Update);
-        let find = |release: Option<update::Release>| {
+        let find = |found: Status| {
             let (sender, receiver) = channel();
-            sender.send(release).unwrap();
+            sender.send(found).unwrap();
             app.state.borrow_mut().newer = Some(receiver);
             app.step(Some(Duration::ZERO));
         };
-        find(None);
-        assert!(app.state.borrow().ui.banner().is_none());
+        for found in [Status::Latest, Status::Failed] {
+            find(found);
+            assert!(app.state.borrow().ui.banner().is_none());
+        }
 
         let page = "https://github.com/someone/moa/releases/tag/v9.8.7";
-        find(update::Release::parse(page));
+        find(Status::Newer(Release::parse(page).unwrap()));
         assert!(offers());
         {
             let mut state = app.state.borrow_mut();
@@ -1091,6 +1096,111 @@ mod tests {
             app.state.borrow().ui.banner().is_none()
         });
         assert!(unsafe { IsWindow(Some(app.window())) }.as_bool());
+        close(&app, folder);
+    }
+
+    fn newer() -> Status {
+        let page = "https://github.com/someone/moa/releases/tag/v9.8.7";
+        Status::Newer(Release::parse(page).unwrap())
+    }
+
+    /// Takes the place of GitHub, and answers when the test sends something.
+    fn hold_look(app: &App) -> Sender<Status> {
+        let (sender, receiver) = channel();
+        app.state.borrow_mut().newer = Some(receiver);
+        sender
+    }
+
+    fn known(app: &App) -> Status {
+        app.state.borrow().scene.update.clone()
+    }
+
+    fn has_notice(app: &App) -> bool {
+        app.state.borrow().ui.banner().is_some()
+    }
+
+    #[test]
+    fn people_who_look_for_a_new_version_get_the_answer_in_the_panel_only() {
+        leave_the_desktop();
+        let config = "check_updates = false";
+        let (app, folder) = open_set("look", "cmd.exe /k prompt $G", config);
+        let looks: [(fn() -> Status, Status); 3] = [
+            (|| Status::Latest, Status::Latest),
+            (|| Status::Failed, Status::Failed),
+            (newer, newer()),
+        ];
+        for (look, found) in looks {
+            app.state.borrow_mut().look = look;
+            ask(&app, UiAction::LookForUpdate);
+            assert_eq!(known(&app), Status::Looking);
+            step_until(&app, "the answer", || known(&app) != Status::Looking);
+            assert_eq!(known(&app), found);
+            assert!(!has_notice(&app), "{found:?}");
+        }
+        // The look of today, which has a notice, is still to come.
+        assert!(update::is_due(&folder));
+
+        for _ in 0..2 {
+            let mut state = app.state.borrow_mut();
+            state.respond(Response {
+                actions: vec![UiAction::OpenDownload],
+                ..Default::default()
+            });
+            // Taken out here, because carrying it out opens a browser.
+            let effects = mem::take(&mut state.effects);
+            let opens = |effect: &Effect| matches!(effect, Effect::Update(_));
+            assert_eq!(effects.iter().filter(|effect| opens(effect)).count(), 1);
+        }
+        close(&app, folder);
+    }
+
+    #[test]
+    fn a_look_of_moa_itself_tells_what_it_found_and_hides_that_it_failed() {
+        leave_the_desktop();
+        let (app, folder) = open("daily");
+        let find = |found: Status| {
+            hold_look(&app).send(found).unwrap();
+            app.step(Some(Duration::ZERO));
+        };
+        find(Status::Failed);
+        assert_eq!(known(&app), Status::Unknown);
+        find(Status::Latest);
+        assert_eq!(known(&app), Status::Latest);
+        assert!(!has_notice(&app));
+        find(newer());
+        find(Status::Failed);
+        assert_eq!(known(&app), newer());
+        assert!(app.state.borrow().ui.offers(BannerAction::Update));
+        // Its page is gone, so nothing may lead there.
+        find(Status::Latest);
+        assert_eq!(known(&app), Status::Latest);
+        assert!(!app.state.borrow().ui.offers(BannerAction::Update));
+        close(&app, folder);
+    }
+
+    #[test]
+    fn only_one_look_for_a_new_version_runs_at_a_time() {
+        leave_the_desktop();
+        let (app, folder) = open("join");
+        app.state.borrow_mut().look = || Status::Latest;
+        for found in [Status::Failed, newer()] {
+            let running = hold_look(&app);
+            app.step(Some(Duration::ZERO));
+            ask(&app, UiAction::LookForUpdate);
+            // The daily one comes due while people wait.
+            app.state.borrow_mut().update_at = Some(Instant::now());
+            app.step(Some(Duration::ZERO));
+            assert_eq!(known(&app), Status::Looking);
+            running.send(found.clone()).unwrap();
+            step_until(&app, "the answer", || known(&app) != Status::Looking);
+            assert_eq!(known(&app), found);
+            assert!(!has_notice(&app), "{found:?}");
+        }
+        // Nor did it use up the look of today.
+        app.state.borrow_mut().look = newer;
+        app.state.borrow_mut().update_at = Some(Instant::now());
+        step_until(&app, "the notice", || has_notice(&app));
+        assert!(!update::is_due(&folder));
         close(&app, folder);
     }
 
