@@ -433,6 +433,7 @@ impl<'a> Stage<'a> {
                 window: WindowState {
                     active: true,
                     maximized: false,
+                    overhang: 0.0,
                     full_screen: false,
                     caption_buttons: CAPTION,
                 },

@@ -43,14 +43,14 @@ pub fn height(model: &UiModel) -> f32 {
     if model.window.full_screen {
         0.0
     } else {
-        HEIGHT.max(model.window.caption_buttons.height)
+        (HEIGHT + model.window.overhang).max(model.window.caption_buttons.height)
     }
 }
 
 impl TitleBar {
     pub fn new(size: SizeF, model: &UiModel, scroll: f32, growing: Option<Growing>) -> Self {
         let rect = RectF::new(0.0, 0.0, size.width, height(model));
-        let y = (rect.height - BUTTON) / 2.0;
+        let y = (rect.height + model.window.overhang - BUTTON) / 2.0;
         let end = size.width - model.window.caption_buttons.width - GAP;
         let more = RectF::new(end - BUTTON, y, BUTTON, BUTTON);
         let new_tab = more.shift(-BUTTON, 0.0);
@@ -157,13 +157,15 @@ impl TitleBar {
         } else {
             colors.bar_quiet
         };
+        let overhang = model.window.overhang;
         if let [only] = model.tabs {
             let width = canvas.text.width(&only.title, Type::Strong);
             let center = (self.rect.width - width) / 2.0;
             let end = self.new_tab.x - 12.0;
             // Centered in the window, or as near to that as the buttons allow.
             let x = center.min(end - width).max(12.0);
-            let rect = RectF::new(x, 0.0, width.min(end - x), self.rect.height);
+            let height = self.rect.height - overhang;
+            let rect = RectF::new(x, overhang, width.min(end - x), height);
             canvas.write(&only.title, Type::Strong, rect, Align::Left, ink)?;
         }
         canvas.clipped(self.strip, |canvas| {
@@ -176,10 +178,10 @@ impl TitleBar {
         })?;
         if let (Some(first), Some(last)) = (self.tabs.first(), self.tabs.last()) {
             if first.x < self.strip.x {
-                fade(canvas, self.strip.x, 1.0);
+                fade(canvas, (self.strip.x, overhang), 1.0);
             }
             if last.right() > self.strip.right() + 0.5 {
-                fade(canvas, self.strip.right(), -1.0);
+                fade(canvas, (self.strip.right(), overhang), -1.0);
             }
         }
         for (id, icon, rect) in [
@@ -248,14 +250,14 @@ fn paint_tab(canvas: &mut Canvas, model: &UiModel, index: usize, tab: RectF) -> 
 }
 
 /// Hides the hard edge where tabs scroll out of sight.
-fn fade(canvas: &mut Canvas, x: f32, direction: f32) {
+fn fade(canvas: &mut Canvas, (x, y): (f32, f32), direction: f32) {
     let bar = canvas.colors.bar;
     for step in 0..FADE as i32 {
         let x = x + direction * step as f32;
         let x = if direction < 0.0 { x - 1.0 } else { x };
         let alpha = 1.0 - (step as f32 + 0.5) / FADE;
         let _ = canvas.faded(alpha, |canvas| {
-            canvas.fill(RectF::new(x, 0.0, 1.0, HEIGHT), 0.0, bar);
+            canvas.fill(RectF::new(x, y, 1.0, HEIGHT), 0.0, bar);
             Ok(())
         });
     }

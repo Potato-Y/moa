@@ -240,6 +240,7 @@ impl State {
                 window: WindowState {
                     active: false,
                     maximized: false,
+                    overhang: 0.0,
                     full_screen: false,
                     caption_buttons: SizeF::default(),
                 },
