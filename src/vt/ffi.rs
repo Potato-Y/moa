@@ -178,6 +178,7 @@ constants! {
         CLIPBOARD_WRITE = 27,
         SCROLLBACK_MAX_BYTES = 28,
         SCROLLBACK_MAX_LINES = 29,
+        DESKTOP_NOTIFICATION = 30,
         MODE_DEFAULT = 34,
         MODE = 35,
         RESIZE_PULL_SCROLLBACK = 41,
@@ -377,6 +378,8 @@ pub mod mode {
 }
 
 pub type EventCallback = extern "C" fn(*mut Terminal, *mut c_void);
+/// The last argument has the title and the text, which moa does not read.
+pub type DesktopNotificationCallback = extern "C" fn(*mut Terminal, *mut c_void, *const c_void);
 pub type WritePtyCallback = extern "C" fn(*mut Terminal, *mut c_void, *const u8, usize);
 pub type XtversionCallback = extern "C" fn(*mut Terminal, *mut c_void) -> GhosttyString;
 pub type SizeCallback =

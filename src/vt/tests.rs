@@ -177,9 +177,7 @@ mod terminal {
         terminal.write(b"\x1b[?996n\x1b[>q\x1b[c\x1b[14t");
         assert_eq!(
             messages(&output),
-            [format!(
-                "\x1b[?997;2n\x1bP>|{VERSION}\x1b\\\x1b[?62;22c\x1b[4;100;200t"
-            )]
+            ["\x1b[?997;2n\x1bP>|ghostty 1.4.0\x1b\\\x1b[?62;22c\x1b[4;100;200t"]
         );
     }
 
@@ -251,6 +249,16 @@ mod terminal {
         assert_eq!(terminal.title(), "제목");
         assert_eq!(terminal.take_requests(), Requests::default());
         assert_eq!(messages(&output), [""; 0]);
+    }
+
+    #[test]
+    fn a_notification_rings_like_the_bell() {
+        let rings = |input: &str| terminal(input).0.take_requests().bell;
+        assert!(rings("\x07"));
+        assert!(rings("\x1b]9;Waiting for approval\x07"));
+        assert!(rings("\x1b]777;notify;Agent;Waiting for approval\x07"));
+        // A progress report, which programs send all the time.
+        assert!(!rings("\x1b]9;4;1;50\x07"));
     }
 
     #[test]

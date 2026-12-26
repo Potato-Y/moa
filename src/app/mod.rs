@@ -25,7 +25,6 @@ use crate::{
     model::{Frame, PixelRect},
     settings::Settings,
     ui::{DropHint, chord_text},
-    vt,
 };
 use dialogs::MenuItem;
 use state::{Effect, State};
@@ -267,7 +266,8 @@ impl App {
             }
             Effect::OpenThemeSite => self.open_outside(THEME_SITE),
             Effect::CopyVersion => {
-                let copied = clipboard::write(self.window, vt::VERSION);
+                let copied =
+                    clipboard::write(self.window, concat!("moa ", env!("CARGO_PKG_VERSION")));
                 let mut state = self.state.borrow_mut();
                 match copied {
                     Ok(()) => state.notice(strings.version_copied.into()),

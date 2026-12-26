@@ -3,6 +3,7 @@
 //! The program can stall either direction for as long as it likes, so each direction has a thread
 //! of its own, and so does closing, which waits for the program's last output.
 
+use crate::vt;
 use std::{
     collections::BTreeMap,
     env,
@@ -445,8 +446,10 @@ fn environment_block(
     added: &[(String, String)],
 ) -> Vec<u16> {
     let own = [
-        ("TERM_PROGRAM", "moa"),
-        ("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION")),
+        ("TERM_PROGRAM", vt::TERM_PROGRAM),
+        ("TERM_PROGRAM_VERSION", vt::TERM_PROGRAM_VERSION),
+        // For scripts that want to know that they run in moa.
+        ("MOA_VERSION", env!("CARGO_PKG_VERSION")),
         ("COLORTERM", "truecolor"),
     ];
     let own = own.map(|(name, value)| (name.into(), value.into()));
@@ -508,7 +511,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn environment_names_moa_and_no_other_terminal() {
+    fn environment_names_the_engine_and_no_other_terminal() {
         let inherited = [
             ("wt_session", "x"),
             ("WEZTERM_PANE", "1"),
@@ -529,8 +532,8 @@ mod tests {
         assert_eq!(
             String::from_utf16(&block).unwrap(),
             format!(
-                "=C:=C:\\\0Added=한글\0COLORTERM=truecolor\0HERDR_CONFIG_PATH=keep\0PATH=D:\\\0\
-                 TERM_PROGRAM=moa\0TERM_PROGRAM_VERSION={}\0\0",
+                "=C:=C:\\\0Added=한글\0COLORTERM=truecolor\0HERDR_CONFIG_PATH=keep\0\
+                 MOA_VERSION={}\0PATH=D:\\\0TERM_PROGRAM=ghostty\0TERM_PROGRAM_VERSION=1.4.0\0\0",
                 env!("CARGO_PKG_VERSION")
             )
         );
