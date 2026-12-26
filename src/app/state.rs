@@ -110,6 +110,7 @@ pub struct Scene {
     themes: Vec<ThemeEntry>,
     fonts: Vec<String>,
     pub shells: Vec<ShellEntry>,
+    pub update: Status,
     pub window: WindowState,
     pub system: System,
 }
@@ -124,6 +125,7 @@ impl Scene {
             themes: &self.themes,
             fonts: &self.fonts,
             shells: &self.shells,
+            update: &self.update,
             window: self.window,
             korean: self.system.korean,
             reduce_motion: self.system.reduce_motion,
@@ -178,9 +180,10 @@ pub struct State {
     wake: Wake,
     store: ThemeStore,
     fonts: Option<Receiver<Vec<String>>>,
+    /// The look for a newer version that runs now.
     pub newer: Option<Receiver<Status>>,
-    /// The one that the notice is about.
-    release: Option<Release>,
+    /// Asks GitHub, except in tests.
+    pub look: fn() -> Status,
     undo: Option<Undo>,
     /// The lines every tab keeps. More than in the settings while an undo would need them.
     history: u32,
@@ -202,7 +205,7 @@ pub struct State {
     animate_at: Option<Instant>,
     save_at: Option<Instant>,
     /// `None` when the setup program would not replace this moa anyway.
-    update_at: Option<Instant>,
+    pub update_at: Option<Instant>,
     graphics_at: Option<Instant>,
     /// When the last frame reached the display.
     pub presented: Instant,
@@ -233,6 +236,7 @@ impl State {
                 themes: Vec::new(),
                 fonts: Vec::new(),
                 shells: shells::installed(),
+                update: Status::Unknown,
                 window: WindowState {
                     active: false,
                     maximized: false,
@@ -254,7 +258,7 @@ impl State {
             wake,
             fonts: None,
             newer: None,
-            release: None,
+            look: update::look,
             undo: None,
             history,
             next_tab: 0,
@@ -351,11 +355,10 @@ impl State {
         self.redraw = true;
     }
 
-    fn offer_update(&mut self, release: Release) {
+    fn offer_update(&mut self, release: &Release) {
         let strings = self.scene.strings();
         let text = strings.update_ready;
         let text = text.replace("{}", &release.version().to_string());
-        self.release = Some(release);
         self.ui.show_banner(Banner {
             text,
             buttons: vec![
@@ -692,17 +695,50 @@ impl State {
         }
     }
 
+    /// Once a day, for the notice.
     fn look_for_update(&mut self) {
-        if !self.scene.settings.check_updates || !update::is_due(&self.config_dir) {
-            return;
+        // A look that people asked for has no notice, so the one of today is still to come.
+        if self.newer.is_none()
+            && self.scene.settings.check_updates
+            && update::is_due(&self.config_dir)
+        {
+            self.start_look();
         }
+    }
+
+    /// People wait for the answer in the panel. A look that runs already answers them too.
+    fn ask_for_update(&mut self) {
+        self.scene.update = Status::Looking;
+        self.redraw = true;
+        if self.newer.is_none() {
+            self.start_look();
+        }
+    }
+
+    fn start_look(&mut self) {
         let (sender, receiver) = channel();
         let wake = self.wake.clone();
+        let look = self.look;
         thread::spawn(move || {
-            let _ = sender.send(update::look());
+            let _ = sender.send(look());
             wake();
         });
         self.newer = Some(receiver);
+    }
+
+    fn end_look(&mut self, found: Status) {
+        self.newer = None;
+        let asked = self.scene.update == Status::Looking;
+        match &found {
+            Status::Newer(release) if !asked => self.offer_update(release),
+            // Nobody waits for it, and what is known stays true.
+            Status::Failed if !asked => return,
+            // The version of an older notice was taken back.
+            Status::Latest => self.ui.withdraw_banner(BannerAction::Update),
+            _ => {}
+        }
+        self.scene.update = found;
+        self.redraw = true;
     }
 
     fn list_themes(&mut self) {
@@ -859,6 +895,7 @@ impl State {
             UiAction::RemoveTheme(name) => self.remove_theme(&name),
             UiAction::ResetPage(page) => self.reset(page),
             UiAction::OpenThemeSite => self.effects.push_back(Effect::OpenThemeSite),
+            UiAction::LookForUpdate => self.ask_for_update(),
             UiAction::CopyVersion => self.effects.push_back(Effect::CopyVersion),
             UiAction::OpenRepository => self.effects.push_back(Effect::OpenRepository),
             UiAction::OpenLicenses => self.effects.push_back(Effect::OpenLicenses),
@@ -870,9 +907,9 @@ impl State {
                 self.redraw = true;
             }
             UiAction::Banner(BannerAction::RestartShell) => self.restart_tab(),
-            UiAction::Banner(BannerAction::Update) => {
-                if let Some(release) = self.release.take() {
-                    self.effects.push_back(Effect::Update(release));
+            UiAction::OpenDownload | UiAction::Banner(BannerAction::Update) => {
+                if let Status::Newer(release) = &self.scene.update {
+                    self.effects.push_back(Effect::Update(release.clone()));
                 }
             }
             UiAction::Banner(BannerAction::Dismiss) => {}
@@ -1051,9 +1088,9 @@ impl State {
             self.scene.fonts = fonts;
             self.redraw = true;
         }
-        let newer = self.newer.as_ref().and_then(|newer| newer.try_recv().ok());
-        if let Some(Status::Newer(release)) = newer {
-            self.offer_update(release);
+        let found = self.newer.as_ref().and_then(|newer| newer.try_recv().ok());
+        if let Some(found) = found {
+            self.end_look(found);
         }
     }
 

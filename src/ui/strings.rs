@@ -65,6 +65,10 @@ strings! {
 
     about "moa 정보" "About moa";
     version "버전 {}" "Version {}";
+    look_for_update "업데이트 확인" "Check for updates";
+    looking "확인하는 중…" "Checking…";
+    up_to_date "최신 버전입니다." "moa is up to date.";
+    look_failed "새 버전을 확인하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요." "Could not check for a new version. Check the internet connection and try again.";
     copy_version "버전 정보 복사" "Copy version";
     repository "GitHub" "GitHub";
     repository_name "Potato-Y/moa" "Potato-Y/moa";

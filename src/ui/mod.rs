@@ -20,6 +20,7 @@ use crate::{
     keys::Action,
     model::{Mods, MouseButton, Rgb, Scrollbar, Theme},
     settings::Settings,
+    update::Status,
 };
 use colors::Colors;
 use draw::{AppIcon, Canvas, Text};
@@ -162,6 +163,7 @@ pub struct UiModel<'a> {
     pub themes: &'a [ThemeEntry],
     pub fonts: &'a [String],
     pub shells: &'a [ShellEntry],
+    pub update: &'a Status,
     pub window: WindowState,
     pub korean: bool,
     pub reduce_motion: bool,
@@ -238,6 +240,9 @@ pub enum UiAction {
     RemoveTheme(String),
     ResetPage(Page),
     OpenThemeSite,
+    LookForUpdate,
+    /// The page of the newer version.
+    OpenDownload,
     CopyVersion,
     OpenRepository,
     OpenLicenses,
@@ -312,6 +317,7 @@ enum Id {
     Choice(usize),
     Shortcut(usize),
     ResetShortcut(usize),
+    Update,
     CopyVersion,
     Repository,
     Licenses,

@@ -11,6 +11,7 @@ use moa::render::{FontSettings, Gfx, GridPainter, PaintOptions, monospace_famili
 use moa::settings::Settings;
 use moa::theme;
 use moa::ui::*;
+use moa::update::{Release, Status};
 use std::path::Path;
 use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_COLOR_F};
@@ -141,7 +142,28 @@ fn main() -> Result<()> {
             }
         }
     }
-    for tabs in 1..=5 {
+    let page = "https://github.com/someone/moa/releases/tag/v0.2.0";
+    let newer = Release::parse(page).expect("a page of a release");
+    for (status, state) in [
+        (Status::Looking, "looking"),
+        (Status::Latest, "latest"),
+        (Status::Newer(newer), "newer"),
+        (Status::Failed, "failed"),
+    ] {
+        for (look, look_name) in [(Dark, "dark"), (Light, "light"), (Contrast, "contrast")] {
+            for (size_name, size, dpi) in
+                [("", (640.0, 640.0), 96.0), ("-tiny", (320.0, 200.0), 168.0)]
+            {
+                let name = format!("about-{state}-{look_name}{size_name}");
+                shoot(&name, size, dpi, look, &|stage| {
+                    stage.app.korean = look != Light;
+                    stage.app.update = status.clone();
+                    stage.open_about();
+                })?;
+            }
+        }
+    }
+    for tabs in 1..=6 {
         let look = if tabs % 2 == 1 { Dark } else { Light };
         shoot(&format!("about-focus-{tabs}"), wide, 96.0, look, &|stage| {
             stage.open_about();
@@ -154,10 +176,11 @@ fn main() -> Result<()> {
         stage.open_about();
         stage.press(VK_TAB);
         stage.press(VK_TAB);
+        stage.press(VK_TAB);
     })?;
     shoot("about-hover", (640.0, 640.0), 168.0, Dark, &|stage| {
         stage.open_about();
-        stage.hover(500.0, 231.0);
+        stage.hover(500.0, 271.0);
     })?;
     shoot("about-copied", wide, 96.0, Light, &|stage| {
         stage.open_about();
@@ -334,6 +357,7 @@ struct App<'a> {
     themes: Vec<ThemeEntry>,
     fonts: &'a [String],
     shells: Vec<ShellEntry>,
+    update: Status,
     tabs: Vec<TabInfo>,
     active: usize,
     window: WindowState,
@@ -351,6 +375,7 @@ impl App<'_> {
             themes: &self.themes,
             fonts: self.fonts,
             shells: &self.shells,
+            update: &self.update,
             window: self.window,
             korean: self.korean,
             reduce_motion: false,
@@ -402,6 +427,7 @@ impl<'a> Stage<'a> {
                     command: command.into(),
                 })
                 .into(),
+                update: Status::Unknown,
                 tabs: Vec::new(),
                 active: 0,
                 window: WindowState {

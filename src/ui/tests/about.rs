@@ -95,7 +95,8 @@ fn it_ends_a_preview_and_a_search() {
     assert!(app.ui.panel_open() && !app.ui.panel.searching());
 }
 
-const STOPS: [(Id, Option<UiAction>); 5] = [
+const STOPS: [(Id, Option<UiAction>); 6] = [
+    (Id::Update, Some(UiAction::LookForUpdate)),
     (Id::CopyVersion, Some(UiAction::CopyVersion)),
     (Id::Repository, Some(UiAction::OpenRepository)),
     (Id::Licenses, Some(UiAction::OpenLicenses)),
@@ -148,16 +149,129 @@ fn it_names_the_version() {
     }
 }
 
+fn statuses() -> [Status; 5] {
+    let page = "https://github.com/someone/moa/releases/tag/v10.20.30";
+    [
+        Status::Unknown,
+        Status::Looking,
+        Status::Latest,
+        Status::Newer(Release::parse(page).unwrap()),
+        Status::Failed,
+    ]
+}
+
+/// The text about newer versions, and the button under it with whether it can be pressed.
+fn news(app: &App) -> (Option<String>, &'static str, bool) {
+    let layout = layout(app);
+    let [_, (_, content), _] = layout.groups();
+    let at = content.iter().position(|item| item.id == Some(Id::Update));
+    let at = at.unwrap();
+    let Kind::Button { label, enabled } = content[at].kind else {
+        panic!("people press it");
+    };
+    let text = match &content[at - 1].kind {
+        Kind::Note(text) => Some(text.clone()),
+        _ => None,
+    };
+    (text, label, enabled)
+}
+
+#[test]
+fn it_says_what_is_known_about_newer_versions() {
+    let korean = [
+        (None, "업데이트 확인", true),
+        (None, "확인하는 중…", false),
+        (Some("최신 버전입니다."), "업데이트 확인", true),
+        (
+            Some("moa 10.20.30 버전이 나왔습니다. 설치 파일을 다운로드해 실행하면 업데이트됩니다."),
+            "다운로드 페이지 열기",
+            true,
+        ),
+        (
+            Some("새 버전을 확인하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요."),
+            "업데이트 확인",
+            true,
+        ),
+    ];
+    let english = [
+        (None, "Check for updates", true),
+        (None, "Checking…", false),
+        (Some("moa is up to date."), "Check for updates", true),
+        (
+            Some("moa 10.20.30 is available. Download and run the setup file to update."),
+            "Open download page",
+            true,
+        ),
+        (
+            Some("Could not check for a new version. Check the internet connection and try again."),
+            "Check for updates",
+            true,
+        ),
+    ];
+    let mut app = about();
+    for (is_korean, expected) in [(true, korean), (false, english)] {
+        app.state.korean = is_korean;
+        for (status, (text, label, enabled)) in statuses().into_iter().zip(expected) {
+            app.state.update = status;
+            assert_eq!(news(&app), (text.map(Into::into), label, enabled));
+        }
+    }
+}
+
+#[test]
+fn a_newer_version_opens_its_page_every_time() {
+    let mut app = about();
+    app.state.update = statuses()[3].clone();
+    app.keys(&[VK_RETURN, VK_SPACE]);
+    app.click_on(Id::Update);
+    app.click_on(Id::Update);
+    assert_eq!(app.actions, [const { UiAction::OpenDownload }; 4]);
+}
+
+#[test]
+fn a_look_leaves_the_keyboard_and_the_buttons_in_place() {
+    let places = |app: &App| {
+        let layout = layout(app);
+        [Id::Update, Id::CopyVersion, Id::Licenses].map(|id| layout.item(id).unwrap().rect)
+    };
+    let [unknown, looking, latest, newer, failed] = statuses();
+    for before in [unknown, latest.clone(), failed.clone()] {
+        for after in [&latest, &newer, &failed] {
+            let what = format!("{before:?} {after:?}");
+            let mut app = about();
+            app.state.update = before.clone();
+            let start = places(&app);
+            app.click_on(Id::Update);
+            app.state.update = looking.clone();
+            assert_eq!(places(&app), start, "{what}");
+            // The second press of a double click, and an impatient one.
+            app.click_on(Id::Update);
+            app.keys(&[VK_RETURN]);
+            assert_eq!(app.actions, [UiAction::LookForUpdate], "{what}");
+            assert_eq!(focused(&app), Id::Update, "{what}");
+            app.state.update = after.clone();
+            assert_eq!(focused(&app), Id::Update, "{what}");
+
+            app.state.update = looking.clone();
+            app.keys(&[VK_TAB]);
+            app.state.update = after.clone();
+            assert_eq!(focused(&app), Id::CopyVersion, "{what}");
+        }
+    }
+}
+
 #[test]
 fn nothing_is_cut_in_a_narrow_window() {
-    for ((width, height), korean) in SIZES
+    for (((width, height), korean), status) in SIZES
         .into_iter()
         .flat_map(|size| [(size, true), (size, false)])
+        .flat_map(|window| statuses().map(|status| (window, status)))
     {
-        let what = format!("{width}x{height} {korean}");
+        let what = format!("{width}x{height} {korean} {status:?}");
         let mut app = about();
         app.ui.size = SizeF { width, height };
         app.state.korean = korean;
+        app.state.update = status;
         let layout = layout(&app);
         let text = &app.ui.text;
         for item in layout.groups().iter().flat_map(|(_, items)| *items) {
@@ -181,7 +295,7 @@ fn nothing_is_cut_in_a_narrow_window() {
         }
 
         // The last stop also shows the text under it.
-        app.keys(&[VK_TAB, VK_TAB]);
+        app.keys(&[VK_TAB, VK_TAB, VK_TAB]);
         let (id, rect) = app.ui.panel.focus_rect(&layout).unwrap();
         assert_eq!(id, Id::Licenses);
         assert!(inside(rect, layout.viewport), "{what}: {rect:?}");
