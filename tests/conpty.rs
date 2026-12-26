@@ -15,13 +15,17 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use windows::Win32::{
-    Foundation::CloseHandle,
-    System::{
-        Console::*,
-        Diagnostics::ToolHelp::*,
-        Threading::{GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+use windows::{
+    Win32::{
+        Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS},
+        System::{
+            Console::*,
+            Diagnostics::ToolHelp::*,
+            Registry::*,
+            Threading::{GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+        },
     },
+    core::{HSTRING, PCWSTR, w},
 };
 
 const SIZE: GridSize = GridSize {
@@ -285,6 +289,61 @@ fn a_program_that_asks_hears_the_name_in_its_environment() {
     let screen = running.screen();
     assert!(screen.contains("answer=ghostty 1.4.0\n"), "{screen}");
     assert!(screen.contains("environment=ghostty 1.4.0\n"), "{screen}");
+}
+
+#[test]
+fn a_new_tab_has_the_path_windows_has_now() {
+    let folder = format!(r"C:\moa-path-{}", std::process::id());
+    let path = path_in_a_new_tab();
+    assert!(!path.contains(&folder), "{folder} is already in {path}");
+    let added = VolatilePath::add(&folder);
+    let path = path_in_a_new_tab();
+    assert!(path.contains(&folder), "{folder} is not in {path}");
+    drop(added);
+    let path = path_in_a_new_tab();
+    assert!(!path.contains(&folder), "{folder} is still in {path}");
+}
+
+fn path_in_a_new_tab() -> String {
+    let result = env::temp_dir().join(format!("moa-path-{}", std::process::id()));
+    let mut running = Running::start(
+        child_command(),
+        &[
+            ("MOA_TEST_CHILD", "path"),
+            ("MOA_TEST_RESULT", result.to_str().unwrap()),
+        ],
+    );
+    running.until_text("recorded");
+    let path = fs::read_to_string(&result).unwrap();
+    fs::remove_file(result).unwrap();
+    path
+}
+
+/// A folder that Windows appends to the PATH of new programs. It is in the part of the registry
+/// that is gone after signing out, so that not even a killed test changes the PATH for good.
+struct VolatilePath;
+
+impl VolatilePath {
+    const KEY: PCWSTR = w!("Volatile Environment");
+    const NAME: PCWSTR = w!("Path");
+
+    fn add(folder: &str) -> Self {
+        let (root, key, name) = (HKEY_CURRENT_USER, Self::KEY, Self::NAME);
+        let found = unsafe { RegGetValueW(root, key, name, RRF_RT_ANY, None, None, None) };
+        assert_eq!(found, ERROR_FILE_NOT_FOUND, "someone else uses this value");
+        let folder = HSTRING::from(folder);
+        let bytes = (folder.len() as u32 + 1) * 2;
+        let data = folder.as_ptr().cast();
+        let set = unsafe { RegSetKeyValueW(root, key, name, REG_SZ.0, Some(data), bytes) };
+        assert_eq!(set, ERROR_SUCCESS);
+        Self
+    }
+}
+
+impl Drop for VolatilePath {
+    fn drop(&mut self) {
+        let _ = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, Self::KEY, Self::NAME) };
+    }
 }
 
 #[test]
@@ -599,6 +658,12 @@ fn child() {
             let version = variable("TERM_PROGRAM_VERSION");
             println!("environment={} {version}", variable("TERM_PROGRAM"));
             println!("done");
+            read();
+        }
+        "path" => {
+            let path = env::var("PATH").unwrap();
+            fs::write(env::var("MOA_TEST_RESULT").unwrap(), path).unwrap();
+            println!("recorded");
             read();
         }
         "record" => {
