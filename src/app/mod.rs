@@ -13,7 +13,6 @@ mod input;
 mod shells;
 mod state;
 mod system;
-mod update;
 mod window;
 
 pub use args::Args;
@@ -601,6 +600,7 @@ mod tests {
         settings::Bell,
         theme,
         ui::{BannerAction, BannerKind, Page, Response, UiAction},
+        update::{Release, Status},
     };
     use std::{
         fs, mem, slice,
@@ -1059,17 +1059,19 @@ mod tests {
         leave_the_desktop();
         let (app, folder) = open("update");
         let offers = || app.state.borrow().ui.offers(BannerAction::Update);
-        let find = |release: Option<update::Release>| {
+        let find = |found: Status| {
             let (sender, receiver) = channel();
-            sender.send(release).unwrap();
+            sender.send(found).unwrap();
             app.state.borrow_mut().newer = Some(receiver);
             app.step(Some(Duration::ZERO));
         };
-        find(None);
-        assert!(app.state.borrow().ui.banner().is_none());
+        for found in [Status::Latest, Status::Failed] {
+            find(found);
+            assert!(app.state.borrow().ui.banner().is_none());
+        }
 
         let page = "https://github.com/someone/moa/releases/tag/v9.8.7";
-        find(update::Release::parse(page));
+        find(Status::Newer(Release::parse(page).unwrap()));
         assert!(offers());
         {
             let mut state = app.state.borrow_mut();

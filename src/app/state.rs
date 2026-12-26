@@ -1,13 +1,7 @@
 //! Everything moa knows about itself. Nothing here calls a Windows function that could call back
 //! into the window procedure, which would find this borrowed. Such calls leave as an [`Effect`].
 
-use super::{
-    ime::Composition,
-    input::Pointer,
-    shells,
-    system::System,
-    update::{self, Release},
-};
+use super::{ime::Composition, input::Pointer, shells, system::System};
 use crate::{
     keys::Action,
     model::{Frame, GridSize, PixelRect, Preedit, Rgb, Theme},
@@ -22,6 +16,7 @@ use crate::{
         strings::{Strings, strings},
         with_page,
     },
+    update::{self, Release, Status},
 };
 use std::{
     collections::VecDeque,
@@ -183,7 +178,7 @@ pub struct State {
     wake: Wake,
     store: ThemeStore,
     fonts: Option<Receiver<Vec<String>>>,
-    pub newer: Option<Receiver<Option<Release>>>,
+    pub newer: Option<Receiver<Status>>,
     /// The one that the notice is about.
     release: Option<Release>,
     undo: Option<Undo>,
@@ -704,7 +699,7 @@ impl State {
         let (sender, receiver) = channel();
         let wake = self.wake.clone();
         thread::spawn(move || {
-            let _ = sender.send(update::newer());
+            let _ = sender.send(update::look());
             wake();
         });
         self.newer = Some(receiver);
@@ -1057,7 +1052,7 @@ impl State {
             self.redraw = true;
         }
         let newer = self.newer.as_ref().and_then(|newer| newer.try_recv().ok());
-        if let Some(release) = newer.flatten() {
+        if let Some(Status::Newer(release)) = newer {
             self.offer_update(release);
         }
     }
