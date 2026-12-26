@@ -613,7 +613,10 @@ mod tests {
     use windows::{
         Win32::{
             Foundation::{CloseHandle, GENERIC_ALL, LPARAM, POINT, RECT, WPARAM},
-            Graphics::Gdi::*,
+            Graphics::{
+                Dwm::{DWMWA_CAPTION_BUTTON_BOUNDS, DwmGetWindowAttribute},
+                Gdi::*,
+            },
             Security::{
                 Authorization::{
                     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -803,11 +806,22 @@ mod tests {
             info
         };
         let before = areas(&app);
+        let bar = || app.state.borrow().bar_height();
+        let (normal, cell) = (bar(), app.grid().1);
 
         let _ = unsafe { ShowWindow(app.window(), SW_MAXIMIZE) };
-        assert_eq!(areas(&app).1, screen.rcWork);
+        let ((window, mut client), work) = (areas(&app), screen.rcWork);
+        // The part above the screen belongs to the title bar, which looks no taller.
+        assert_eq!(client.top, window.top);
+        assert_eq!(client.top + bar(), work.top + normal);
+        client.top = work.top;
+        assert_eq!(client, work);
+        let padding = app.state.borrow().scene.settings.padding as i32;
+        let room = work.bottom - work.top - normal - 2 * padding;
+        assert_eq!(i32::from(app.frame().unwrap().rows), room / cell.1 as i32);
         let _ = unsafe { ShowWindow(app.window(), SW_RESTORE) };
         assert_eq!(areas(&app), before);
+        assert_eq!(bar(), normal);
 
         app.run(Action::FullScreen);
         assert_eq!(areas(&app), (screen.rcMonitor, screen.rcMonitor));
@@ -815,7 +829,6 @@ mod tests {
         assert_eq!(areas(&app), before);
 
         // A move to a screen at 150 %.
-        let (bar, cell) = (app.state.borrow().bar_height(), app.grid().1);
         let area = RECT {
             left: 50,
             top: 50,
@@ -825,8 +838,49 @@ mod tests {
         let (dpi, at) = (WPARAM(144 << 16 | 144), LPARAM(&raw const area as isize));
         unsafe { SendMessageW(app.window(), WM_DPICHANGED, Some(dpi), Some(at)) };
         assert_eq!(areas(&app).0, area);
-        assert_eq!(app.state.borrow().bar_height(), bar * 3 / 2);
+        assert_eq!(bar(), normal * 3 / 2);
         assert!(app.grid().1.1 * 10 >= cell.1 * 14);
+
+        // And back while maximized. The size stays, so no WM_SIZE follows.
+        let _ = unsafe { ShowWindow(app.window(), SW_MAXIMIZE) };
+        let (window, client) = areas(&app);
+        assert_eq!(client.top + bar(), work.top + normal * 3 / 2);
+        let (dpi, at) = (WPARAM(96 << 16 | 96), LPARAM(&raw const window as isize));
+        unsafe { SendMessageW(app.window(), WM_DPICHANGED, Some(dpi), Some(at)) };
+        assert_eq!(areas(&app), (window, client));
+        assert_eq!(client.top + bar(), work.top + normal);
+        app.run(Action::FullScreen);
+        assert_eq!(bar(), 0);
+        close(&app, folder);
+    }
+
+    #[test]
+    fn the_caption_buttons_work_at_every_size() {
+        // Maximizing activates a window.
+        leave_the_desktop();
+        let (app, folder) = open("buttons");
+        // What Windows finds in the middle of each button.
+        let hits = || {
+            let (window, mut buttons) = (areas(&app).0, RECT::default());
+            let (out, size) = (&raw mut buttons, size_of::<RECT>() as u32);
+            let which = DWMWA_CAPTION_BUTTON_BOUNDS;
+            unsafe { DwmGetWindowAttribute(app.window(), which, out.cast(), size) }.unwrap();
+            let y = window.top + (buttons.top + buttons.bottom) / 2;
+            [1, 3, 5].map(|sixth| {
+                let x = window.left + buttons.left + (buttons.right - buttons.left) * sixth / 6;
+                let at = LPARAM((y << 16 | x & 0xffff) as isize);
+                unsafe { SendMessageW(app.window(), WM_NCHITTEST, None, Some(at)) }.0 as u32
+            })
+        };
+        let buttons = [HTMINBUTTON, HTMAXBUTTON, HTCLOSE];
+        assert_eq!(hits(), buttons, "normal");
+        let _ = unsafe { ShowWindow(app.window(), SW_MAXIMIZE) };
+        assert_eq!(hits(), buttons, "maximized");
+        app.run(Action::FullScreen);
+        app.run(Action::FullScreen);
+        assert_eq!(hits(), buttons, "maximized after full screen");
+        let _ = unsafe { ShowWindow(app.window(), SW_RESTORE) };
+        assert_eq!(hits(), buttons, "restored");
         close(&app, folder);
     }
 

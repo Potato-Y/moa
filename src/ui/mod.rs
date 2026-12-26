@@ -148,6 +148,8 @@ pub struct ShellEntry {
 pub struct WindowState {
     pub active: bool,
     pub maximized: bool,
+    /// How far the maximized window reaches above the screen, where nobody sees it. Otherwise 0.
+    pub overhang: f32,
     pub full_screen: bool,
     /// The buttons Windows draws in the top right corner.
     pub caption_buttons: SizeF,
@@ -999,10 +1001,13 @@ impl Ui {
             })?;
         }
         if let Some(hint) = self.drop_hint {
-            let area = RectF::new(0.0, 0.0, size.width, size.height);
+            let overhang = model.window.overhang;
+            let area = RectF::new(0.0, 0.0, size.width, size.height - overhang);
             let alpha = canvas.motion.value((Id::DropHint, 0), 1.0, 0.0, 120);
-            canvas.faded(alpha, |canvas| {
-                paint_drop_hint(canvas, hint, area, strings(model.korean))
+            canvas.shifted(0.0, overhang, |canvas| {
+                canvas.faded(alpha, |canvas| {
+                    paint_drop_hint(canvas, hint, area, strings(model.korean))
+                })
             })?;
         }
         if let Some((tip, target)) = tip {

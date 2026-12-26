@@ -107,6 +107,7 @@ impl App {
                 window: WindowState {
                     active: true,
                     maximized: false,
+                    overhang: 0.0,
                     full_screen: false,
                     caption_buttons: SizeF {
                         width: 138.0,
@@ -799,6 +800,36 @@ fn the_window_drags_from_the_empty_title_bar_only() {
     assert!(at(&app, (bar.new_tab.x - 12.0, 16.0)));
     app.state.window.full_screen = true;
     assert!(!at(&app, (300.0, 16.0)));
+}
+
+#[test]
+fn the_part_above_the_screen_only_moves_everything_down() {
+    const OVERHANG: u32 = 8;
+    let (mut gfx, now) = (gfx(), Instant::now());
+    for (tabs, hint) in [
+        (1, None),
+        (3, None),
+        (30, None),
+        (1, Some(DropHint::PastePath)),
+    ] {
+        let mut app = App::open(Page::Look);
+        app.tabs(tabs);
+        app.state.active = tabs / 2;
+        app.state.reduce_motion = true;
+        app.ui.set_drop_hint(hint);
+        app.paint(&gfx, now);
+        let before = gfx.pixels().unwrap();
+
+        app.ui.size.height += OVERHANG as f32;
+        app.state.window.overhang = OVERHANG as f32;
+        app.state.window.caption_buttons.height += OVERHANG as f32;
+        gfx.resize(before.width, before.height + OVERHANG).unwrap();
+        app.paint(&gfx, now);
+        let hidden = (before.width * OVERHANG * 4) as usize;
+        let same = gfx.pixels().unwrap().rgba[hidden..] == before.rgba;
+        assert!(same, "{tabs} tabs, {hint:?}");
+        gfx.resize(before.width, before.height).unwrap();
+    }
 }
 
 #[test]
