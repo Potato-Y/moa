@@ -100,6 +100,17 @@ impl Running {
         assert_eq!(self.events.pop(), Some(SessionEvent::Exited(code)));
     }
 
+    /// Looks again and again, because programs also start and end without output.
+    fn until_busy(&mut self, busy: bool) {
+        let started = Instant::now();
+        while self.session.has_running_program() != busy {
+            let late = started.elapsed() > PATIENCE;
+            assert!(!late, "waited for busy {busy}, screen:\n{}", self.screen());
+            std::thread::sleep(Duration::from_millis(20));
+            while self.session.pump(Duration::from_millis(5)).more {}
+        }
+    }
+
     fn screen(&mut self) -> String {
         let mut out = String::new();
         for line in &self.session.frame().lines {
@@ -342,17 +353,13 @@ fn git_bash_is_busy_only_with_a_program() {
     }
     let mut running = Running::start(format!("\"{bash}\" --login -i"), &[]);
     running.until_text("$");
-    running.until("an idle shell", |running| {
-        !running.session.has_running_program()
-    });
+    running.until_busy(false);
     running.session.commit_text("sleep 60\r");
-    running.until("a program", |running| running.session.has_running_program());
+    running.until_busy(true);
     // A program that is just starting can miss the end of its console, and the other tests would
     // find it.
     running.session.commit_text("\x03");
-    running.until("an idle shell", |running| {
-        !running.session.has_running_program()
-    });
+    running.until_busy(false);
 }
 
 #[test]
