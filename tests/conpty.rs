@@ -175,7 +175,6 @@ fn bundle_console() {
         for file in ["conpty.dll", "OpenConsole.exe"] {
             let source = Path::new(env!("OUT_DIR")).join(file);
             let target = exe.with_file_name(file);
-            // An earlier build may have left another version there.
             if fs::read(&target).ok() != fs::read(&source).ok() {
                 fs::copy(source, target).unwrap();
             }
@@ -267,7 +266,7 @@ fn large_pictures_survive_console_calls() {
     for image in images {
         let picture = running.session.image(image.image).unwrap();
         assert_eq!((picture.width, picture.height), PICTURE_SIZE);
-        let expected = picture_pixels(image.image.id).flat_map(|[_, r, g, b]| [r, g, b, 255]);
+        let expected = distinct_pixels(image.image.id).flat_map(|[_, r, g, b]| [r, g, b, 255]);
         assert!(picture.rgba.iter().copied().eq(expected), "{image:?}");
     }
 }
@@ -275,8 +274,7 @@ fn large_pictures_survive_console_calls() {
 const PICTURES: u32 = 8;
 const PICTURE_SIZE: (u32, u32) = (200, 150);
 
-/// Every pixel of every picture is different.
-fn picture_pixels(id: u32) -> impl Iterator<Item = [u8; 4]> {
+fn distinct_pixels(id: u32) -> impl Iterator<Item = [u8; 4]> {
     (0..PICTURE_SIZE.0 * PICTURE_SIZE.1).map(move |n| (id << 16 | n).to_be_bytes())
 }
 
@@ -649,7 +647,7 @@ fn write_pictures() {
     let (width, height) = PICTURE_SIZE;
     for id in 1..=PICTURES {
         let mut data = String::new();
-        for pixel in picture_pixels(id) {
+        for pixel in distinct_pixels(id) {
             let bits = u32::from_be_bytes(pixel) as usize;
             data.extend([18, 12, 6, 0].map(|at| digits[bits >> at & 63] as char));
         }

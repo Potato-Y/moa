@@ -76,11 +76,9 @@ const FOREIGN_VARIABLES: [&str; 11] = [
 const FOREIGN_PREFIXES: [&str; 2] = ["WEZTERM_", "ALACRITTY_"];
 
 /// Tells programs that moa shows images when a multiplexer like herdr hides `TERM_PROGRAM` from
-/// them. It hands these on. A value the person set wins.
-const IMAGE_VARIABLES: [(&str, &str); 3] = [
-    // Claude Code.
+/// them. It hands these on.
+const IMAGE_DEFAULTS: [(&str, &str); 3] = [
     ("CLAUDE_CODE_FORCE_TERMINAL_IMAGES", "1"),
-    // agy.
     ("AGY_CLI_GRAPHICS", "kitty"),
     // Codex on Windows has no switch of its own. It only looks whether this one exists.
     // WEZTERM_EXECUTABLE would make other programs use the protocol of WezTerm.
@@ -465,7 +463,7 @@ fn environment_block(
         ("COLORTERM", "truecolor"),
     ];
     let own = own.map(|(name, value)| (name.into(), value.into()));
-    let images = IMAGE_VARIABLES.map(|(name, value)| (name.into(), value.into()));
+    let images = IMAGE_DEFAULTS.map(|(name, value)| (name.into(), value.into()));
     let added = added
         .iter()
         .map(|(name, value)| (name.into(), value.into()));
