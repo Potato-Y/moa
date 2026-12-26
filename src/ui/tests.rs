@@ -224,7 +224,7 @@ fn millis(count: u64) -> Duration {
 #[test]
 fn the_look_page_works_without_a_pointer() {
     let mut app = App::open(Page::Look);
-    app.keys(&[VK_RETURN, VK_DOWN, VK_DOWN, VK_RETURN]); // font
+    app.keys(&[VK_RETURN, VK_DOWN, VK_DOWN, VK_RETURN, VK_ESCAPE]); // font
     app.keys(&[VK_TAB, VK_RIGHT]); // size
     app.keys(&[VK_TAB, VK_RIGHT, VK_RIGHT, VK_RIGHT]); // line height
     app.keys(&[VK_TAB, VK_LEFT]); // padding
@@ -250,7 +250,7 @@ fn the_look_page_works_without_a_pointer() {
 #[test]
 fn the_terminal_page_works_without_a_pointer() {
     let mut app = App::open(Page::Terminal);
-    app.keys(&[VK_RETURN, VK_DOWN, VK_DOWN, VK_RETURN]); // shell
+    app.keys(&[VK_RETURN, VK_DOWN, VK_DOWN, VK_RETURN, VK_ESCAPE]); // shell
     app.keys(&[VK_TAB, VK_RETURN]); // start folder
     assert_eq!(app.actions.last(), Some(&UiAction::PickStartFolder));
     app.keys(&[VK_TAB, VK_RIGHT, VK_PRIOR]); // scrollback
@@ -450,6 +450,83 @@ fn an_open_panel_has_the_keyboard() {
     assert!(app.chord(Mods::CTRL, VK_OEM_COMMA).consumed);
     assert!(!app.ui.panel_open());
     assert!(!app.chord(0, VK_A).consumed);
+}
+
+#[test]
+fn a_choice_moves_the_check_mark_and_the_list_stays() {
+    type Step = fn(&mut App, usize);
+    let click: Step = |app, row| app.click_on(Id::Choice(row));
+    let scroll_to: Step = |app, row| {
+        let list = app.ui.panel_layout(&app.state.model()).unwrap().viewport;
+        app.pointer(PointerKind::Wheel(100.0), list.center());
+        while !list
+            .inset(0.0, 20.0)
+            .contains(list.center().0, app.find(Id::Choice(row)).1)
+        {
+            app.pointer(PointerKind::Wheel(-1.0), list.center());
+        }
+    };
+    let walk_to: Step = |app, row| {
+        app.keys(&[VK_HOME]);
+        app.keys(&vec![VK_DOWN; row]);
+    };
+    let ways: [(Step, Step); 3] = [
+        (scroll_to, click),
+        (walk_to, |app, _| app.keys(&[VK_RETURN])),
+        (walk_to, |app, _| app.keys(&[VK_SPACE])),
+    ];
+    let checked = |app: &App| -> Vec<Id> {
+        let layout = app.ui.panel_layout(&app.state.model()).unwrap();
+        let [_, (_, content), _] = layout.groups();
+        let chosen =
+            |item: &&widgets::Item| matches!(item.kind, widgets::Kind::Choice { chosen: true, .. });
+        content
+            .iter()
+            .filter(chosen)
+            .filter_map(|item| item.id)
+            .collect()
+    };
+    let focused = |app: &App| {
+        let layout = app.ui.panel_layout(&app.state.model()).unwrap();
+        app.ui.panel.focus_rect(&layout).map(|(id, _)| id)
+    };
+    let title = |app: &App| app.ui.panel_title(&app.state.model());
+
+    let fonts = [(30, "Font 30"), (28, "Font 28"), (0, "")];
+    let shells = [(2, "cmd.exe"), (1, "pwsh.exe"), (0, "")];
+    for (page, field, name, choices) in [
+        (Page::Look, Field::Font, "Font", fonts),
+        (Page::Terminal, Field::Shell, "Shell", shells),
+    ] {
+        for (way, (reach, choose)) in ways.into_iter().enumerate() {
+            let mut app = App::open(page);
+            app.state.fonts = (1..=40).map(|number| format!("Font {number}")).collect();
+            app.click_on(Id::Field(field));
+            for (row, value) in choices {
+                let context = format!("{name}, row {row}, way {way}");
+                reach(&mut app, row);
+                let place = app.find(Id::Choice(row));
+                app.actions.clear();
+                // The second time, nothing is left to change.
+                for _ in 0..2 {
+                    choose(&mut app, row);
+                    assert_eq!(title(&app), Some(name), "{context}");
+                    let settings = &app.state.settings;
+                    let set = match field {
+                        Field::Font => settings.font_family.as_str(),
+                        _ => settings.shell.as_deref().unwrap_or_default(),
+                    };
+                    assert_eq!(set, value, "{context}");
+                    assert_eq!(checked(&app), [Id::Choice(row)], "{context}");
+                    assert_eq!(app.find(Id::Choice(row)), place, "{context}");
+                    assert_eq!(focused(&app), Some(Id::Choice(row)), "{context}");
+                    assert_eq!(app.actions.len(), 1, "{context}");
+                }
+            }
+            app.keys(&[VK_ESCAPE]);
+            assert_eq!(focused(&app), Some(Id::Field(field)), "{name}, way {way}");
+        }
+    }
 }
 
 #[test]

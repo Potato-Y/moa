@@ -832,7 +832,6 @@ impl Panel {
                         settings.shell = shell.map(|shell| shell.command.clone());
                     }
                 });
-                self.back(out);
             }
             Id::Shortcut(row) => {
                 self.taken = None;
