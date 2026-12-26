@@ -226,7 +226,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-Windows Pseudo Console (ConPTY) 1.25.261218001
+Windows Pseudo Console (ConPTY) 1.24.261001001
 conpty.dll and OpenConsole.exe, from the Microsoft.Windows.Console.ConPTY package.
 https://github.com/microsoft/terminal
 ==============================================================================

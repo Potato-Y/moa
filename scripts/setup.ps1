@@ -16,9 +16,11 @@ $packages = @(
         }
     },
     @{
+        # Stays at 1.24. Version 1.25 writes a question to the terminal into the middle of a
+        # program's output, which breaks images: microsoft/terminal#19621.
         Name   = 'conpty'
-        Url    = 'https://www.nuget.org/api/v2/package/Microsoft.Windows.Console.ConPTY/1.25.261218001'
-        Sha256 = '86e2d70f26646b6d717471d31d3c66651de9c2d96fd3e893a798e1682c9054ed'
+        Url    = 'https://www.nuget.org/api/v2/package/Microsoft.Windows.Console.ConPTY/1.24.261001001'
+        Sha256 = '4d6aaddc1d2385c9f5897df28f33879f699f8f2783315d5204cf3d8c3616ac5f'
         Files  = @{
             'runtimes/win-x64/native/conpty.dll'            = 'conpty.dll'
             'build/native/runtimes/x64/OpenConsole.exe'     = 'OpenConsole.exe'
@@ -47,6 +49,8 @@ foreach ($package in $packages) {
             $path = Join-Path $target $entry.Value
             New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
             [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry($entry.Key), $path, $true)
+            # The file keeps its old time from the archive, and cargo would not notice the change.
+            (Get-Item $path).LastWriteTime = Get-Date
         }
     } finally {
         $zip.Dispose()
