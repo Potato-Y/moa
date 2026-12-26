@@ -762,6 +762,8 @@ mod tests {
                 assert!(started.elapsed() < Duration::from_secs(20));
                 thread::sleep(Duration::from_millis(50));
             };
+            // Windows may prepare its input method for seconds before the question reads messages.
+            SendMessageW(question, WM_NULL, None, None);
             thread::sleep(Duration::from_secs(2));
             let accept = WPARAM(IDOK.0 as usize);
             PostMessageW(Some(question), WM_COMMAND, accept, LPARAM(0)).unwrap();
