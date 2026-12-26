@@ -231,6 +231,30 @@ fn output_reaches_the_frame() {
 }
 
 #[test]
+fn a_picture_appears_on_its_placeholders() {
+    let mut running = Running::child("placeholders");
+    running.until_text("done");
+    let images = running.session.frame().images.clone();
+    let half = |row, y| Placement {
+        col: 5,
+        row,
+        width: 40,
+        height: 20,
+        source: PixelRect {
+            x: 0,
+            y,
+            width: 2,
+            height: 1,
+        },
+        ..images[0]
+    };
+    assert_eq!(images, [half(1, 0), half(2, 1)]);
+    let picture = running.session.image(images[0].image).unwrap();
+    assert_eq!(picture.rgba[..8], [1, 2, 3, 255, 4, 5, 6, 255]);
+    assert!(running.screen().contains("\nleft      right\n"));
+}
+
+#[test]
 fn a_large_paste_arrives_whole() {
     let mut text = String::new();
     while text.len() < 1024 * 1024 {
@@ -506,6 +530,19 @@ fn child() {
             let mut info = CONSOLE_SCREEN_BUFFER_INFO::default();
             unsafe { GetConsoleScreenBufferInfo(console.1, &mut info) }.unwrap();
             println!("size={}x{}", info.dwSize.X, info.dwSize.Y);
+        }
+        "placeholders" => {
+            println!(
+                "\x1b[2J\x1b[H\x1b_Ga=T,U=1,f=24,s=2,v=2,c=4,r=2,i=66051,q=2;AQIDBAUGBwgJCgsM\x1b\\"
+            );
+            // The marks count rows and columns from 0, and the color is the id of the image.
+            let marks = ['\u{305}', '\u{30D}', '\u{30E}', '\u{310}'];
+            for row in &marks[..2] {
+                let cells = marks.map(|col| format!("\u{10EEEE}{row}{col}")).concat();
+                println!("left \x1b[38;2;1;2;3m{cells}\x1b[39m right");
+            }
+            println!("done");
+            read();
         }
         "record" => {
             println!("\x1b[?2004h\x1b[?1003h\x1b[?1006h\x1b[?1004hready");
