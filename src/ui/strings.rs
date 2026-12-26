@@ -99,9 +99,8 @@ strings! {
     restart "다시 시작" "Restart";
     shell_failed "{}을(를) 시작하지 못해 기본 셸을 열었습니다." "Could not start {}, so the default shell opened.";
     console_missing "moa.exe 옆에 conpty.dll이나 OpenConsole.exe가 없어 입력이 일부 사라질 수 있습니다." "conpty.dll or OpenConsole.exe is missing next to moa.exe, so some input may be lost.";
-    update_ready "moa {} 버전이 나왔습니다. 업데이트하면 다시 시작됩니다." "moa {} is available. Updating restarts moa.";
-    update_alone "다른 moa 창을 모두 닫은 뒤 업데이트해 주세요." "Close the other moa windows, then update.";
-    update "업데이트" "Update";
+    update_ready "moa {} 버전이 나왔습니다. 설치 파일을 다운로드해 실행하면 업데이트됩니다." "moa {} is available. Download and run the setup file to update.";
+    open_download "다운로드 페이지 열기" "Open download page";
     later "나중에" "Later";
     save_failed "설정을 저장하지 못했습니다. {}" "Could not save the settings. {}";
     remove_failed "테마를 제거하지 못했습니다. {}" "Could not remove the theme. {}";

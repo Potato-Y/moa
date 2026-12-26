@@ -44,7 +44,7 @@ pub fn paint_thumb(canvas: &mut Canvas, id: Id, rect: RectF, held: bool) {
 
 pub struct BannerLayout {
     pub frame: RectF,
-    text: RectF,
+    pub text: RectF,
     pub buttons: Vec<RectF>,
 }
 
@@ -60,19 +60,29 @@ impl BannerLayout {
             BannerKind::Info | BannerKind::Question => 0.0,
             BannerKind::Problem => BANNER_ICON,
         };
-        let right = if widths.is_empty() {
+        let row = widths.iter().map(|width| width + 6.0).sum::<f32>();
+        let widest = BANNER_MAX.min(area.width - 2.0 * BANNER_MARGIN);
+        let one_line = text.width(&banner.text, Type::Body);
+        let beside = widest - 16.0 - icon - row - 8.0;
+        // Beside long buttons the text would be a narrow column.
+        let below = beside < one_line.min(widest / 2.0);
+        let right = if widths.is_empty() || below {
             16.0
         } else {
-            widths.iter().map(|width| width + 6.0).sum::<f32>() + 8.0
+            row + 8.0
         };
         let around = 16.0 + icon + right;
-        let widest = BANNER_MAX.min(area.width - 2.0 * BANNER_MARGIN) - around;
-        let width = text.width(&banner.text, Type::Body).min(widest);
+        let width = if below {
+            widest - around
+        } else {
+            one_line.min(widest - around)
+        };
+        let around_height = if below { 54.0 } else { 22.0 };
         let height = text.height(&banner.text, Type::Body, width);
-        let height = height.min(area.height - 2.0 * BANNER_MARGIN - 22.0);
+        let height = height.min(area.height - 2.0 * BANNER_MARGIN - around_height);
         let size = SizeF {
             width: width + around,
-            height: height + 22.0,
+            height: height + around_height,
         };
         let frame = RectF::new(
             (area.center().0 - size.width / 2.0).round(),
@@ -80,9 +90,14 @@ impl BannerLayout {
             size.width,
             size.height,
         );
-        let mut x = frame.right() - right + 8.0;
+        let mut x = frame.right() - row;
+        let y = if below {
+            frame.bottom() - 35.0
+        } else {
+            frame.center().1 - 14.0
+        };
         let buttons = widths.into_iter().map(|width| {
-            let rect = RectF::new(x, frame.center().1 - 14.0, width, 28.0);
+            let rect = RectF::new(x, y, width, 28.0);
             x += width + 6.0;
             rect
         });

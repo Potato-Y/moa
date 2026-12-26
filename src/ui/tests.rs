@@ -862,10 +862,10 @@ fn a_banner_leaves_after_six_seconds_unless_the_pointer_is_on_it() {
 
 fn update_question() -> Banner {
     Banner {
-        text: "moa 0.2.0 is available. Updating restarts moa.".into(),
+        text: "moa 0.2.0 is available. Download and run the setup file to update.".into(),
         buttons: vec![
             ("Later".into(), BannerAction::Dismiss),
-            ("Update".into(), BannerAction::Update),
+            ("Open download page".into(), BannerAction::Update),
         ],
         kind: BannerKind::Question,
     }
@@ -892,6 +892,42 @@ fn a_question_waits_for_its_answer() {
         app.paint(&gfx, start + millis(3_600_010));
         app.paint(&gfx, start + millis(3_600_500));
         assert!(app.ui.banner_layout(&app.state.model()).is_none());
+    }
+}
+
+#[test]
+fn the_notice_of_a_new_version_is_whole_at_any_size() {
+    for (width, height) in SIZES {
+        for korean in [true, false] {
+            let what = format!("{width}x{height} {korean}");
+            let strings = strings::strings(korean);
+            let mut app = App::new();
+            app.ui.size = SizeF { width, height };
+            app.ui.show_banner(Banner {
+                text: strings.update_ready.replace("{}", "10.20.30"),
+                buttons: vec![
+                    (strings.later.into(), BannerAction::Dismiss),
+                    (strings.open_download.into(), BannerAction::Update),
+                ],
+                kind: BannerKind::Question,
+            });
+            let layout = app.ui.banner_layout(&app.state.model()).unwrap();
+            let text = &app.ui.banner.as_ref().unwrap().banner.text;
+            let needed = app
+                .ui
+                .text
+                .height(text, draw::Type::Body, layout.text.width);
+            assert!(layout.text.height >= needed, "{what}");
+            assert!(inside(layout.text, layout.frame), "{what}");
+            let [later, open] = layout.buttons[..] else {
+                panic!("{what}");
+            };
+            assert!(!later.overlaps(open), "{what}");
+            for button in [later, open] {
+                assert!(inside(button, layout.frame), "{what}");
+                assert!(!button.overlaps(layout.text), "{what}");
+            }
+        }
     }
 }
 

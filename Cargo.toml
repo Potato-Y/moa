@@ -14,7 +14,10 @@ windows-core = "0.101"
 [dependencies.windows]
 version = "0.101"
 features = [
+    "Data_Json",
     "Foundation_Numerics",
+    "Web_Http_Filters",
+    "Web_Http_Headers",
     "Win32_Globalization",
     "Win32_Graphics_Direct2D_Common",
     "Win32_Graphics_Direct3D",

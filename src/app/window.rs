@@ -194,14 +194,6 @@ fn is_taken(area: &RECT) -> bool {
     false
 }
 
-/// Whether there is another moa than the one with this window.
-pub fn others_open(window: HWND) -> bool {
-    let first = unsafe { FindWindowExW(None, None, CLASS, None) };
-    first.is_ok_and(|first| {
-        first != window || unsafe { FindWindowExW(None, Some(first), CLASS, None) }.is_ok()
-    })
-}
-
 /// The nearest area of the same size inside `limits`, or a smaller one.
 fn fit(area: RECT, limits: RECT) -> RECT {
     let (width, height) = (

@@ -1,7 +1,13 @@
 //! Everything moa knows about itself. Nothing here calls a Windows function that could call back
 //! into the window procedure, which would find this borrowed. Such calls leave as an [`Effect`].
 
-use super::{ime::Composition, input::Pointer, shells, system::System, update};
+use super::{
+    ime::Composition,
+    input::Pointer,
+    shells,
+    system::System,
+    update::{self, Release},
+};
 use crate::{
     keys::Action,
     model::{Frame, GridSize, PixelRect, Preedit, Rgb, Theme},
@@ -89,7 +95,7 @@ pub enum Effect {
     },
     Beep,
     Attention,
-    Update,
+    Update(Release),
 }
 
 pub struct Tab {
@@ -177,7 +183,9 @@ pub struct State {
     wake: Wake,
     store: ThemeStore,
     fonts: Option<Receiver<Vec<String>>>,
-    newer: Option<Receiver<Option<String>>>,
+    pub newer: Option<Receiver<Option<Release>>>,
+    /// The one that the notice is about.
+    release: Option<Release>,
     undo: Option<Undo>,
     /// The lines every tab keeps. More than in the settings while an undo would need them.
     history: u32,
@@ -198,7 +206,7 @@ pub struct State {
     flash: Option<Instant>,
     animate_at: Option<Instant>,
     save_at: Option<Instant>,
-    /// `None` when winget could not update this moa anyway.
+    /// `None` when the setup program would not replace this moa anyway.
     update_at: Option<Instant>,
     graphics_at: Option<Instant>,
     /// When the last frame reached the display.
@@ -251,6 +259,7 @@ impl State {
             wake,
             fonts: None,
             newer: None,
+            release: None,
             undo: None,
             history,
             next_tab: 0,
@@ -347,13 +356,16 @@ impl State {
         self.redraw = true;
     }
 
-    pub fn offer_update(&mut self, text: String) {
+    fn offer_update(&mut self, release: Release) {
         let strings = self.scene.strings();
+        let text = strings.update_ready;
+        let text = text.replace("{}", &release.version().to_string());
+        self.release = Some(release);
         self.ui.show_banner(Banner {
             text,
             buttons: vec![
                 (strings.later.into(), BannerAction::Dismiss),
-                (strings.update.into(), BannerAction::Update),
+                (strings.open_download.into(), BannerAction::Update),
             ],
             kind: BannerKind::Question,
         });
@@ -863,7 +875,11 @@ impl State {
                 self.redraw = true;
             }
             UiAction::Banner(BannerAction::RestartShell) => self.restart_tab(),
-            UiAction::Banner(BannerAction::Update) => self.effects.push_back(Effect::Update),
+            UiAction::Banner(BannerAction::Update) => {
+                if let Some(release) = self.release.take() {
+                    self.effects.push_back(Effect::Update(release));
+                }
+            }
             UiAction::Banner(BannerAction::Dismiss) => {}
             UiAction::Banner(BannerAction::Undo) => {
                 if let Some(undo) = self.undo.take() {
@@ -1041,9 +1057,8 @@ impl State {
             self.redraw = true;
         }
         let newer = self.newer.as_ref().and_then(|newer| newer.try_recv().ok());
-        if let Some(version) = newer.flatten() {
-            let text = self.scene.strings().update_ready;
-            self.offer_update(text.replace("{}", &version));
+        if let Some(release) = newer.flatten() {
+            self.offer_update(release);
         }
     }
 

@@ -211,15 +211,15 @@ fn main() -> Result<()> {
     let update = |korean: bool| {
         let [text, later, update] = if korean {
             [
-                "moa 0.2.0 버전이 나왔습니다. 업데이트하면 다시 시작됩니다.",
+                "moa 0.2.0 버전이 나왔습니다. 설치 파일을 다운로드해 실행하면 업데이트됩니다.",
                 "나중에",
-                "업데이트",
+                "다운로드 페이지 열기",
             ]
         } else {
             [
-                "moa 0.2.0 is available. Updating restarts moa.",
+                "moa 0.2.0 is available. Download and run the setup file to update.",
                 "Later",
-                "Update",
+                "Open download page",
             ]
         };
         Banner {
@@ -231,23 +231,17 @@ fn main() -> Result<()> {
             kind: BannerKind::Question,
         }
     };
-    shoot("banner-update", wide, 96.0, Dark, &|stage| {
-        stage.ui.show_banner(update(true))
-    })?;
-    shoot(
-        "banner-update-light",
-        (560.0, 360.0),
-        168.0,
-        Light,
-        &|stage| stage.ui.show_banner(update(false)),
-    )?;
-    shoot(
-        "banner-update-tiny",
-        (320.0, 200.0),
-        96.0,
-        Contrast,
-        &|stage| stage.ui.show_banner(update(true)),
-    )?;
+    for (look, look_name) in [(Dark, "dark"), (Light, "light"), (Contrast, "contrast")] {
+        for (korean, language) in [(true, "korean"), (false, "english")] {
+            for (size_name, size, dpi) in [("wide", wide, 96.0), ("tiny", (320.0, 200.0), 192.0)] {
+                let name = format!("banner-update-{look_name}-{language}-{size_name}");
+                shoot(&name, size, dpi, look, &|stage| {
+                    stage.app.korean = korean;
+                    stage.ui.show_banner(update(korean));
+                })?;
+            }
+        }
+    }
     shoot("drop-theme", wide, 96.0, Dark, &|stage| {
         stage.ui.set_drop_hint(Some(DropHint::ImportTheme));
     })?;

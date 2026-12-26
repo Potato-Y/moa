@@ -303,7 +303,7 @@ impl App {
                 };
                 let _ = unsafe { FlashWindowEx(&flash) };
             }
-            Effect::Update => self.update(),
+            Effect::Update(release) => self.open_outside(release.page()),
         }
     }
 
@@ -396,14 +396,6 @@ impl App {
     }
 
     fn close_window(&self) {
-        if self.may_close_window() {
-            self.finish_composition();
-            let _ = unsafe { DestroyWindow(self.window) };
-        }
-    }
-
-    /// Asks when a program is running.
-    fn may_close_window(&self) -> bool {
         let busy = {
             let state = self.state.borrow();
             state.scene.settings.confirm_close
@@ -412,28 +404,14 @@ impl App {
                     .iter()
                     .any(|tab| tab.session.has_running_program())
         };
-        let strings = self.state.borrow().scene.strings();
-        !busy || self.ask_to_close(strings.ask_close_window)
-    }
-
-    /// Closes this window, because Windows does not replace a running program.
-    fn update(&self) {
-        let strings = self.state.borrow().scene.strings();
-        if window::others_open(self.window) {
-            let text = strings.update_alone.into();
-            self.state.borrow_mut().offer_update(text);
-            return;
-        }
-        if !self.may_close_window() {
-            return;
-        }
-        match update::start(&self.config_dir) {
-            Ok(()) => {
-                self.finish_composition();
-                let _ = unsafe { DestroyWindow(self.window) };
+        if busy {
+            let strings = self.state.borrow().scene.strings();
+            if !self.ask_to_close(strings.ask_close_window) {
+                return;
             }
-            Err(error) => self.state.borrow_mut().problem(error.to_string()),
         }
+        self.finish_composition();
+        let _ = unsafe { DestroyWindow(self.window) };
     }
 
     fn terminal_menu(&self) {
@@ -619,12 +597,16 @@ mod tests {
     use super::*;
     use crate::{
         keys::Chord,
-        model::Mods,
+        model::{Mods, MouseButton},
         settings::Bell,
         theme,
         ui::{BannerAction, BannerKind, Page, Response, UiAction},
     };
-    use std::{fs, slice, sync::Mutex, thread};
+    use std::{
+        fs, mem, slice,
+        sync::{Mutex, mpsc::channel},
+        thread,
+    };
     use windows::{
         Win32::{
             Foundation::{CloseHandle, GENERIC_ALL, LPARAM, POINT, RECT, WPARAM},
@@ -1068,6 +1050,47 @@ mod tests {
         assert_eq!(banner.kind, BannerKind::Problem);
         assert!(banner.text.contains(LICENSES), "{}", banner.text);
         drop(state);
+        close(&app, folder);
+    }
+
+    #[test]
+    fn the_notice_of_a_new_version_leads_to_its_page() {
+        // Under another window nothing would be drawn, and the notice would stay.
+        leave_the_desktop();
+        let (app, folder) = open("update");
+        let offers = || app.state.borrow().ui.offers(BannerAction::Update);
+        let find = |release: Option<update::Release>| {
+            let (sender, receiver) = channel();
+            sender.send(release).unwrap();
+            app.state.borrow_mut().newer = Some(receiver);
+            app.step(Some(Duration::ZERO));
+        };
+        find(None);
+        assert!(app.state.borrow().ui.banner().is_none());
+
+        let page = "https://github.com/someone/moa/releases/tag/v9.8.7";
+        find(update::Release::parse(page));
+        assert!(offers());
+        {
+            let mut state = app.state.borrow_mut();
+            assert!(state.ui.banner().unwrap().text.contains("9.8.7"));
+            let (x, y) = state.ui.banner_button(1, &state.scene.model());
+            let at = (x * state.scale, y * state.scale);
+            state.pointer_down(MouseButton::Left, at);
+            state.pointer_up(MouseButton::Left, at);
+            // Taken out here, because carrying it out opens a browser.
+            let effects = mem::take(&mut state.effects);
+            let pages = effects.iter().filter_map(|effect| match effect {
+                Effect::Update(release) => Some(release.page()),
+                _ => None,
+            });
+            assert_eq!(pages.collect::<Vec<_>>(), [page]);
+        }
+        assert!(!offers());
+        step_until(&app, "the notice to go", || {
+            app.state.borrow().ui.banner().is_none()
+        });
+        assert!(unsafe { IsWindow(Some(app.window())) }.as_bool());
         close(&app, folder);
     }
 

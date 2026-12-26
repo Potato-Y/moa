@@ -519,6 +519,12 @@ impl Ui {
         self.banner.as_ref().map(|shown| &shown.banner)
     }
 
+    /// The middle of a button in the banner, in DIP.
+    #[cfg(test)]
+    pub fn banner_button(&self, index: usize, model: &UiModel) -> (f32, f32) {
+        self.banner_layout(model).unwrap().buttons[index].center()
+    }
+
     /// Takes back a banner whose button makes no sense any more.
     pub fn withdraw_banner(&mut self, action: BannerAction) {
         if let Some(shown) = &mut self.banner

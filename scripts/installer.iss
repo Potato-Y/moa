@@ -4,7 +4,7 @@
 #endif
 
 [Setup]
-; Windows and winget know moa by this id, so it never changes.
+; Windows knows moa by this id, so it never changes.
 AppId={{7223FC40-A240-499C-BEFB-347B8B790A1C}
 AppName=moa
 AppVersion={#Version}
