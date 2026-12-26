@@ -3,7 +3,7 @@
 //! The program can stall either direction for as long as it likes, so each direction has a thread
 //! of its own, and so does closing, which waits for the program's last output.
 
-use crate::vt;
+use crate::{environment, vt};
 use std::{
     collections::BTreeMap,
     env,
@@ -383,6 +383,7 @@ fn start(options: &SpawnOptions, console: HPCON) -> io::Result<(OwnedHandle, u32
         let _ = unsafe { SetConsoleCtrlHandler(None, false) };
     });
 
+    environment::refresh();
     let command = options.command.clone().unwrap_or_else(default_command);
     let mut command = wide(OsStr::new(&command));
     let environment = environment_block(env::vars_os(), &options.env);

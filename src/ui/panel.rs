@@ -45,7 +45,7 @@ enum View {
     Fonts,
     /// Reached from the Terminal page.
     Shells,
-    /// Reached from the menu of the title bar. Goes back to this page.
+    /// Not a part of the settings. Keeps the page they showed last.
     About(Page),
 }
 
@@ -310,9 +310,13 @@ impl Panel {
     }
 
     pub fn show_about(&mut self, out: &mut Response) {
-        let page = if self.open { self.page() } else { PAGES[0] };
+        let page = self.page();
         self.show(page, out);
         self.view = View::About(page);
+    }
+
+    pub fn shows_settings(&self) -> bool {
+        self.open && !matches!(self.view, View::About(_))
     }
 
     /// Nobody could type in a terminal that the panel hides.
@@ -405,7 +409,7 @@ impl Panel {
         let mut header = column(frame.y + 8.0);
         let close = RectF::new(frame.right() - 12.0 - 28.0, header.y + 4.0, 28.0, 28.0);
         let mut title = RectF::new(header.x, header.y, close.x - header.x - 8.0, 36.0);
-        if !matches!(self.view, View::Page(_)) {
+        if matches!(self.view, View::Fonts | View::Shells) {
             let back = RectF::new(frame.x + 12.0, close.y, 28.0, 28.0);
             header.push(Id::Back, back, Kind::Icon(Icon::Back));
             title = RectF::new(
@@ -847,16 +851,15 @@ impl Panel {
         }
     }
 
-    /// Leaves a list or the information about moa for the page it was opened from.
+    /// Leaves a list for the page it was opened from.
     fn back(&mut self, out: &mut Response) {
         let origin = match self.view {
-            View::Page(_) => return self.close(out),
-            View::Fonts => Some(Field::Font),
-            View::Shells => Some(Field::Shell),
-            View::About(_) => None,
+            View::Page(_) | View::About(_) => return self.close(out),
+            View::Fonts => Field::Font,
+            View::Shells => Field::Shell,
         };
         self.go(View::Page(self.page()), out);
-        self.focus = origin.map(Id::Field);
+        self.focus = Some(Id::Field(origin));
     }
 
     fn bind(&mut self, row: usize, chord: Option<Chord>, model: &UiModel, out: &mut Response) {
@@ -895,7 +898,7 @@ impl Panel {
             return;
         }
         match model.settings.keys.action_for(mods, virtual_key) {
-            Some(Action::Settings) => self.close(out),
+            Some(Action::Settings) if self.shows_settings() => self.close(out),
             // These act on the terminal, which does not have the focus.
             Some(
                 Action::Copy

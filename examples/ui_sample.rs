@@ -163,7 +163,7 @@ fn main() -> Result<()> {
             }
         }
     }
-    for tabs in 1..=6 {
+    for tabs in 1..=5 {
         let look = if tabs % 2 == 1 { Dark } else { Light };
         shoot(&format!("about-focus-{tabs}"), wide, 96.0, look, &|stage| {
             stage.open_about();

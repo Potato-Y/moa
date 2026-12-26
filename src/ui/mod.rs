@@ -442,8 +442,14 @@ impl Ui {
         x < corner && matches!(self.hit(x, y, model), Some((Id::TitleBar, _)))
     }
 
+    #[cfg(test)]
     pub fn panel_open(&self) -> bool {
         self.panel.open
+    }
+
+    /// False while the panel shows the information about moa.
+    pub fn settings_open(&self) -> bool {
+        self.panel.shows_settings()
     }
 
     pub fn panel_has_keys(&self) -> bool {
@@ -460,7 +466,7 @@ impl Ui {
         self.panel.open
     }
 
-    /// The page that was open last.
+    /// The page of the settings that was open last.
     pub fn last_page(&self) -> Page {
         self.panel.page()
     }
@@ -482,6 +488,17 @@ impl Ui {
         };
         self.panel.show_about(&mut out);
         out
+    }
+
+    /// What the header of the panel says. `None` while the panel is closed.
+    #[cfg(test)]
+    pub fn panel_title(&self, model: &UiModel) -> Option<&'static str> {
+        let layout = self.panel_layout(model)?;
+        let [(_, header), ..] = layout.groups();
+        header.iter().find_map(|item| match item.kind {
+            widgets::Kind::Title(title) => Some(title),
+            _ => None,
+        })
     }
 
     /// Carries `EndPreview` when a theme was being tried.
