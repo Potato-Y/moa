@@ -453,6 +453,28 @@ fn an_open_panel_has_the_keyboard() {
 }
 
 #[test]
+fn a_list_goes_back_to_its_page_but_the_shortcut_closes_it() {
+    let ways: [fn(&mut App); 3] = [
+        |app| app.keys(&[VK_ESCAPE]),
+        |app| app.click_on(Id::Back),
+        |app| _ = app.chord(Mods::CTRL, VK_OEM_COMMA),
+    ];
+    let title = |app: &App| app.ui.panel_title(&app.state.model());
+    for (page, name, list) in [
+        (Page::Look, "Look", "Font"),
+        (Page::Terminal, "Terminal", "Shell"),
+    ] {
+        for (index, leave) in ways.into_iter().enumerate() {
+            let mut app = App::open(page);
+            app.keys(&[VK_RETURN]);
+            assert_eq!(title(&app), Some(list));
+            leave(&mut app);
+            assert_eq!(title(&app), (index < 2).then_some(name), "way {index}");
+        }
+    }
+}
+
+#[test]
 fn the_keyboard_moves_between_the_panel_and_the_terminal() {
     let mut app = App::open(Page::Look);
     let terminal = (100.0, 300.0);

@@ -963,7 +963,7 @@ impl State {
             Action::FontSmaller => self.resize_font(Some(-1.0)),
             Action::FontReset => self.resize_font(None),
             Action::SwitchFocus => return self.ui.switch_keys(),
-            Action::Settings if self.ui.panel_open() && !self.ui.panel_has_keys() => {
+            Action::Settings if self.ui.settings_open() && !self.ui.panel_has_keys() => {
                 self.ui.switch_keys();
             }
             Action::Settings => {

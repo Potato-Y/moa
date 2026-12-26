@@ -22,13 +22,7 @@ fn focused(app: &App) -> Id {
 }
 
 fn title(app: &App) -> &'static str {
-    let layout = layout(app);
-    let [(_, header), ..] = layout.groups();
-    let mut titles = header.iter().filter_map(|item| match item.kind {
-        Kind::Title(title) => Some(title),
-        _ => None,
-    });
-    titles.next_back().unwrap()
+    app.ui.panel_title(&app.state.model()).unwrap()
 }
 
 /// The page the panel shows, or `None` for the information about moa.
@@ -42,18 +36,18 @@ fn page(app: &App) -> Option<Page> {
 }
 
 #[test]
-fn it_goes_back_to_the_page_it_was_opened_from() {
+fn every_way_out_closes_the_panel() {
     let ways: [fn(&mut App); 3] = [
         |app| app.keys(&[VK_ESCAPE]),
-        |app| app.click_on(Id::Back),
+        |app| app.click_on(Id::ClosePanel),
         |app| {
-            while focused(app) != Id::Back {
+            while focused(app) != Id::ClosePanel {
                 app.keys(&[VK_TAB]);
             }
             app.keys(&[VK_RETURN]);
         },
     ];
-    for (index, back) in ways.into_iter().enumerate() {
+    for (index, leave) in ways.into_iter().enumerate() {
         for from in PAGES {
             let mut app = App::open(from);
             // The terminal has the keyboard until the entry is chosen.
@@ -63,25 +57,43 @@ fn it_goes_back_to_the_page_it_was_opened_from() {
             assert_eq!(page(&app), None);
             assert!(app.ui.panel_has_keys());
             app.open_about();
-            back(&mut app);
-            assert_eq!(page(&app), Some(from), "way {index}");
+            leave(&mut app);
+            assert!(!app.ui.panel_open(), "way {index}");
         }
-        let mut app = App::open(Page::Terminal);
-        app.keys(&[VK_ESCAPE]);
-        app.open_about();
-        back(&mut app);
-        assert_eq!(page(&app), Some(Page::Theme), "way {index}");
     }
 }
 
 #[test]
-fn the_settings_open_on_a_page_after_it() {
-    let mut app = App::open(Page::Look);
-    app.open_about();
-    app.click_on(Id::ClosePanel);
-    assert!(!app.ui.panel_open());
-    app.ui.open_panel(app.ui.last_page());
-    assert_eq!(page(&app), Some(Page::Look));
+fn the_settings_open_on_their_last_page_after_it() {
+    for from in PAGES {
+        for closed in [false, true] {
+            let mut app = App::open(from);
+            if closed {
+                app.keys(&[VK_ESCAPE]);
+            }
+            app.open_about();
+            app.click_on(Id::ClosePanel);
+            app.ui.open_panel(app.ui.last_page());
+            assert_eq!(page(&app), Some(from), "{closed}");
+        }
+    }
+}
+
+#[test]
+fn its_header_is_the_one_of_a_page() {
+    let header = |app: &App| {
+        let layout = layout(app);
+        let [(_, header), ..] = layout.groups();
+        let header = header.iter().filter(|item| item.id != Some(Id::Pages));
+        header.map(|item| (item.id, item.rect)).collect::<Vec<_>>()
+    };
+    for (width, height) in SIZES {
+        let mut app = App::open(Page::Look);
+        app.ui.size = SizeF { width, height };
+        let page = header(&app);
+        app.open_about();
+        assert_eq!(header(&app), page, "{width}x{height}");
+    }
 }
 
 #[test]
@@ -91,16 +103,16 @@ fn it_ends_a_preview_and_a_search() {
     assert!(app.state.preview.is_some());
     app.open_about();
     assert_eq!(app.state.preview, None);
+    // With a search, the first one would only clear it.
     app.keys(&[VK_ESCAPE]);
-    assert!(app.ui.panel_open() && !app.ui.panel.searching());
+    assert!(!app.ui.panel_open());
 }
 
-const STOPS: [(Id, Option<UiAction>); 6] = [
+const STOPS: [(Id, Option<UiAction>); 5] = [
     (Id::Update, Some(UiAction::LookForUpdate)),
     (Id::CopyVersion, Some(UiAction::CopyVersion)),
     (Id::Repository, Some(UiAction::OpenRepository)),
     (Id::Licenses, Some(UiAction::OpenLicenses)),
-    (Id::Back, None),
     (Id::ClosePanel, None),
 ];
 

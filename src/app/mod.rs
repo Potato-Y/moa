@@ -596,14 +596,14 @@ mod tests {
     use super::*;
     use crate::{
         keys::Chord,
-        model::{Mods, MouseButton},
+        model::{KeyAction, KeyInput, Mods, MouseButton},
         settings::Bell,
         theme,
         ui::{BannerAction, BannerKind, Page, Response, UiAction},
         update::{self, Release, Status},
     };
     use std::{
-        fs, mem, slice,
+        fs, iter, mem, slice,
         sync::{
             Mutex,
             mpsc::{Sender, channel},
@@ -628,7 +628,7 @@ mod tests {
                 Threading::{CreateMutexW, OpenMutexW},
             },
             UI::{
-                Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_UP},
+                Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_ESCAPE, VK_OEM_COMMA, VK_RETURN, VK_UP},
                 WindowsAndMessaging::*,
             },
         },
@@ -1077,24 +1077,72 @@ mod tests {
         close(&app, folder);
     }
 
-    #[test]
-    fn the_last_entry_of_the_menu_opens_the_information_about_moa() {
-        leave_the_desktop();
-        let (app, folder) = open("about");
-        assert!(!app.state.borrow().ui.panel_open());
+    /// Chooses an entry of the main menu, counted from its end.
+    fn choose(app: &App, from_end: usize) {
         // The menu takes these from the queue. Up goes to its end.
-        for key in [VK_UP, VK_RETURN] {
+        for key in iter::repeat_n(VK_UP, from_end).chain([VK_RETURN]) {
             let key = WPARAM(key.0.into());
             unsafe { PostMessageW(Some(app.window()), WM_KEYDOWN, key, LPARAM(0)) }.unwrap();
         }
         app.main_menu((900.0, 32.0));
-        {
-            // Escape closes a page of the settings, but goes back from this.
-            let state = &mut *app.state.borrow_mut();
-            assert!(state.ui.panel_open());
-            state.ui.key(VK_ESCAPE.0, Mods(0), &state.scene.model());
-            assert!(state.ui.panel_open());
+    }
+
+    fn press(app: &App, mods: u16, key: VIRTUAL_KEY) {
+        let input = KeyInput {
+            action: KeyAction::Press,
+            virtual_key: key.0,
+            scan_code: 0,
+            extended: false,
+            mods: Mods(mods),
+            text: String::new(),
+        };
+        app.state.borrow_mut().key(&input, false);
+    }
+
+    fn title(app: &App) -> Option<&'static str> {
+        let state = app.state.borrow();
+        state.ui.panel_title(&state.scene.model())
+    }
+
+    #[test]
+    fn the_last_entry_of_the_menu_opens_the_information_about_moa() {
+        leave_the_desktop();
+        let (app, folder) = open("about");
+        let about = app.state.borrow().scene.strings().about;
+        assert_eq!(title(&app), None);
+        choose(&app, 1);
+        assert_eq!(title(&app), Some(about));
+        press(&app, 0, VK_ESCAPE);
+        assert_eq!(title(&app), None);
+        close(&app, folder);
+    }
+
+    #[test]
+    fn the_settings_replace_the_information_about_moa() {
+        leave_the_desktop();
+        let (app, folder) = open("entries");
+        let strings = app.state.borrow().scene.strings();
+        let has_keys = || app.state.borrow().ui.panel_has_keys();
+        let shortcut = |app: &App| press(app, Mods::CTRL, VK_OEM_COMMA);
+        let ways: [fn(&App); 2] = [shortcut, |app| choose(app, 2)];
+        app.state.borrow_mut().ui.open_panel(Page::Terminal);
+        let mut shown = Vec::new();
+        for open_settings in ways {
+            for in_panel in [true, false] {
+                choose(&app, 1);
+                assert_eq!(title(&app), Some(strings.about));
+                if !in_panel {
+                    app.state.borrow_mut().act(Action::SwitchFocus);
+                }
+                assert_eq!(has_keys(), in_panel);
+                open_settings(&app);
+                shown.push((title(&app), has_keys()));
+            }
         }
+        assert_eq!(shown, [(Some(strings.terminal), true); 4]);
+        // Once they are shown, it closes them.
+        shortcut(&app);
+        assert_eq!(title(&app), None);
         close(&app, folder);
     }
 
