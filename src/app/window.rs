@@ -9,7 +9,7 @@ use super::{
 use crate::{
     model::{KeyAction, KeyInput, MouseButton, PixelRect},
     settings::{Settings, WindowPlacement},
-    ui::{PointerShape, SizeF},
+    ui::{PointerShape, SizeF, WindowState},
 };
 use std::{ffi::c_void, rc::Rc};
 use windows::{
@@ -68,8 +68,8 @@ const DEFAULT_SIZE: (i32, i32) = (1040, 660);
 const MIN_SIZE: (i32, i32) = (320, 200);
 /// A second window at the same place moves by this much.
 const CASCADE: i32 = 32;
-/// An automatically hidden taskbar comes back when the pointer reaches the edge, which a
-/// maximized window must leave free.
+/// An automatically hidden taskbar comes back only if a maximized window leaves a part of the
+/// screen free.
 const TASKBAR_EDGE: i32 = 2;
 
 pub fn create(placement: Option<WindowPlacement>) -> Result<HWND> {
@@ -354,7 +354,13 @@ impl App {
                 let area = unsafe { &*(lparam.0 as *const RECT) };
                 let flags = SWP_NOZORDER | SWP_NOACTIVATE;
                 let dpi = wparam.0 as u16;
-                self.state.borrow_mut().rescale(f32::from(dpi) / 96.0);
+                let scale = f32::from(dpi) / 96.0;
+                {
+                    let mut state = self.state.borrow_mut();
+                    // No WM_SIZE follows when the new size is the old one.
+                    state.scene.window.overhang = self.overhang(state.scene.window, scale);
+                    state.rescale(scale);
+                }
                 let _ = unsafe {
                     SetWindowPos(
                         self.window,
@@ -522,8 +528,9 @@ impl App {
         let mut area = unsafe { *shared };
         area.top = top;
         if unsafe { IsZoomed(self.window) }.as_bool() {
-            // A maximized window reaches past the screen by its border.
-            area.top += border(self.window);
+            // The top stays above the screen, and a taskbar there takes its edge from the bottom.
+            // The window manager does not find its caption buttons when anything but client area
+            // lies above them.
             let screen =
                 monitor(|| unsafe { MonitorFromWindow(self.window, MONITOR_DEFAULTTONEAREST) })
                     .rcMonitor;
@@ -536,10 +543,7 @@ impl App {
                 };
                 unsafe { SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &mut bar) != 0 }
             };
-            if hides(ABE_TOP) {
-                area.top += TASKBAR_EDGE;
-            }
-            if hides(ABE_BOTTOM) {
+            if hides(ABE_TOP) || hides(ABE_BOTTOM) {
                 area.bottom -= TASKBAR_EDGE;
             }
             if hides(ABE_LEFT) {
@@ -551,6 +555,15 @@ impl App {
         }
         unsafe { *shared = area };
         result.0
+    }
+
+    /// A maximized window reaches past the screen by its border.
+    fn overhang(&self, window: WindowState, scale: f32) -> f32 {
+        if window.maximized && !window.full_screen {
+            border(self.window) as f32 / scale
+        } else {
+            0.0
+        }
     }
 
     fn hit_test(&self, at: POINT) -> Option<isize> {
@@ -586,6 +599,7 @@ impl App {
         {
             let mut state = self.state.borrow_mut();
             state.scene.window.maximized = kind == SIZE_MAXIMIZED;
+            state.scene.window.overhang = self.overhang(state.scene.window, state.scale);
             state.resize((client.right as u32, client.bottom as u32));
         }
         self.update_frame();
