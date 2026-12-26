@@ -22,7 +22,7 @@ use crate::{
     settings::Settings,
 };
 use colors::Colors;
-use draw::{Canvas, Text};
+use draw::{AppIcon, Canvas, Text};
 use fields::Field;
 pub(crate) use fields::with_page;
 use motion::Motion;
@@ -238,6 +238,9 @@ pub enum UiAction {
     RemoveTheme(String),
     ResetPage(Page),
     OpenThemeSite,
+    CopyVersion,
+    OpenRepository,
+    OpenLicenses,
     PickStartFolder,
     /// The first row to show, as in `Scrollbar::offset`.
     ScrollTo(u64),
@@ -309,6 +312,9 @@ enum Id {
     Choice(usize),
     Shortcut(usize),
     ResetShortcut(usize),
+    CopyVersion,
+    Repository,
+    Licenses,
 
     Banner,
     BannerButton(usize),
@@ -364,6 +370,7 @@ struct Tabs {
 /// Holds no graphics resources, so it outlives a lost device.
 pub struct Ui {
     text: Text,
+    app_icon: AppIcon,
     motion: Motion,
     size: SizeF,
     pointer: Option<(f32, f32)>,
@@ -389,6 +396,7 @@ impl Ui {
     pub fn new() -> Result<Self> {
         Ok(Self {
             text: Text::new()?,
+            app_icon: AppIcon::new(),
             motion: Motion::new(),
             size: SizeF::default(),
             pointer: None,
@@ -458,6 +466,16 @@ impl Ui {
         out
     }
 
+    /// Opens the panel on the information about moa, also when it is open already.
+    pub fn open_about(&mut self) -> Response {
+        let mut out = Response {
+            redraw: true,
+            ..Default::default()
+        };
+        self.panel.show_about(&mut out);
+        out
+    }
+
     /// Carries `EndPreview` when a theme was being tried.
     pub fn close_panel(&mut self) -> Response {
         let mut out = Response {
@@ -494,6 +512,11 @@ impl Ui {
             let mut buttons = shown.banner.buttons.iter();
             !shown.leaving && buttons.any(|(_, offered)| *offered == action)
         })
+    }
+
+    #[cfg(test)]
+    pub fn banner(&self) -> Option<&Banner> {
+        self.banner.as_ref().map(|shown| &shown.banner)
     }
 
     /// Takes back a banner whose button makes no sense any more.
@@ -927,7 +950,14 @@ impl Ui {
             .filter(|_| !self.tip_done && self.motion.reached(since, TIP_DELAY));
 
         let colors = Colors::new(model);
-        let mut canvas = Canvas::new(dc, &self.text, &mut self.motion, colors, self.hover)?;
+        let mut canvas = Canvas::new(
+            dc,
+            &self.text,
+            &self.app_icon,
+            &mut self.motion,
+            colors,
+            self.hover,
+        )?;
         if let Some(thumb) = thumb {
             canvas.faded(thumb_alpha, |canvas| {
                 paint_thumb(canvas, Id::Thumb, thumb, held(Id::Thumb));

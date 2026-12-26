@@ -26,6 +26,9 @@ const SWITCH: (f32, f32) = (40.0, 24.0);
 const SWATCH: (f32, f32) = (68.0, 28.0);
 /// The column of the check mark.
 const CHECK: f32 = 24.0;
+/// The row with the icon, the name, and the version of moa.
+pub const ABOUT_ROW: f32 = 56.0;
+const APP_ICON: f32 = 48.0;
 
 /// Motion parts that are not under the pointer.
 const SLIDE: u8 = 100;
@@ -89,6 +92,10 @@ pub enum Kind {
     /// The clickable part of a `Linked`.
     Link,
     Line,
+    /// The icon and the name of moa over this version.
+    About(String),
+    /// Quiet, over several lines if it has to.
+    Note(&'static str),
 }
 
 impl Item {
@@ -106,7 +113,7 @@ impl Item {
         match &self.kind {
             Kind::Segments { options, .. } => segments(self.rect, options.len()),
             Kind::Field { control, .. } => match control {
-                Control::Switch(_) | Control::Opens(_) => Some(0),
+                Control::Switch(_) | Control::Opens(_) | Control::Leaves(_) => Some(0),
                 Control::Segments { options, .. } => {
                     segments(segments_track(inner, options.len()), options.len())
                 }
@@ -124,7 +131,9 @@ impl Item {
             | Kind::Search { .. }
             | Kind::Empty(_)
             | Kind::Linked { .. }
-            | Kind::Line => None,
+            | Kind::Line
+            | Kind::About(_)
+            | Kind::Note(_) => None,
             _ => Some(0),
         }
     }
@@ -144,7 +153,7 @@ impl Item {
                 let (first, last) = (*number.range.start(), *number.range.end());
                 Some(first + ((last - first) as f32 * share).round() as i32)
             }
-            Control::Opens(_) => None,
+            Control::Opens(_) | Control::Leaves(_) => None,
         }
     }
 
@@ -260,6 +269,26 @@ impl Item {
             }
             (Kind::Line, _) => {
                 canvas.hairline(self.rect.x, self.rect.center().1, self.rect.width);
+            }
+            (Kind::About(version), _) => {
+                let icon = RectF {
+                    width: APP_ICON,
+                    ..inner.middle(APP_ICON)
+                };
+                canvas.app_icon(icon)?;
+                let (_, text) = inner.split_right(inner.width - icon.width - 12.0);
+                let (name, line) = (Type::Large.line(), Type::Body.line());
+                let text = text.middle(name + line);
+                let name = RectF {
+                    height: name,
+                    ..text
+                };
+                canvas.write("moa", Type::Large, name, Align::Left, colors.text)?;
+                let line = RectF::new(text.x, name.bottom(), text.width, line);
+                canvas.write(version, Type::Body, line, Align::Left, colors.quiet)?;
+            }
+            (Kind::Note(text), _) => {
+                canvas.write_wrapped(text, Type::Small, self.rect, colors.quiet)?;
             }
             _ => {}
         }
@@ -441,7 +470,7 @@ fn paint_field(
             let (_, value) = inner.split_right(SLIDER_VALUE);
             canvas.write(&number.text, Type::Body, value, Align::Right, colors.quiet)?;
         }
-        Control::Opens(value) => {
+        Control::Opens(value) | Control::Leaves(value) => {
             let label_width = canvas.text.width(label, Type::Body);
             canvas.write(label, Type::Body, inner, Align::Left, colors.text)?;
             let hover = canvas.hovered(id, 0);
@@ -449,8 +478,12 @@ fn paint_field(
             if clearable {
                 end -= 32.0;
             }
+            let icon = match control {
+                Control::Leaves(_) => Icon::Leave,
+                _ => Icon::Forward,
+            };
             canvas.icon(
-                Icon::Forward,
+                icon,
                 (end - 5.0, inner.center().1),
                 colors.quiet.mix(colors.text, hover),
             )?;

@@ -8,6 +8,7 @@ use crate::theme;
 use std::path::PathBuf;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
+mod about;
 mod search;
 
 const SIZE: SizeF = SizeF {
@@ -122,6 +123,11 @@ impl App {
         let response = app.ui.open_panel(page);
         app.apply(&response);
         app
+    }
+
+    fn open_about(&mut self) {
+        let response = self.ui.open_about();
+        self.apply(&response);
     }
 
     fn tabs(&mut self, count: usize) {
@@ -981,16 +987,20 @@ fn targets(area: RectF, hit: impl Fn(f32, f32) -> Option<(Id, u8)>) -> Vec<((Id,
 
 #[test]
 fn everything_is_large_enough_to_hit() {
-    for (width, page, search) in [
-        (960.0, 0, false),
-        (320.0, 0, true),
-        (320.0, 1, false),
-        (960.0, 2, false),
-        (320.0, 3, false),
+    for (width, page, search, about) in [
+        (960.0, 0, false, false),
+        (320.0, 0, true, false),
+        (320.0, 1, false, false),
+        (960.0, 2, false, false),
+        (320.0, 3, false, false),
+        (960.0, 0, false, true),
     ] {
         let mut app = App::open(PAGES[page]);
         if search {
             app.keys(&[VK_I]);
+        }
+        if about {
+            app.open_about();
         }
         // Tall enough to show every row.
         app.ui.size = SizeF {
@@ -1029,14 +1039,18 @@ fn inside(inner: RectF, outer: RectF) -> bool {
 #[test]
 fn nothing_overlaps_at_any_size() {
     for (width, height) in SIZES {
-        for (page, korean, count, search) in PAGES
+        for (page, korean, count, search, about) in PAGES
             .into_iter()
-            .flat_map(|page| [(page, true, 1, None), (page, false, 7, None)])
-            .chain([VK_I, VK_X].map(|key| (Page::Theme, true, 1, Some(key))))
+            .flat_map(|page| [(page, true, 1, None, false), (page, false, 7, None, false)])
+            .chain([VK_I, VK_X].map(|key| (Page::Theme, true, 1, Some(key), false)))
+            .chain([true, false].map(|korean| (Page::Theme, korean, 1, None, true)))
         {
-            let what = format!("{width}x{height} {page:?} {korean} {search:?}");
+            let what = format!("{width}x{height} {page:?} {korean} {search:?} {about}");
             let mut app = App::open(page);
             app.keys(search.as_slice());
+            if about {
+                app.open_about();
+            }
             app.ui.size = SizeF { width, height };
             app.state.korean = korean;
             app.tabs(count);
@@ -1144,6 +1158,13 @@ fn text_is_readable_in_any_theme() {
     }
     themes.extend([theme::dark(), theme::light()]);
     let app = App::new();
+    let system = Colors::new(&UiModel {
+        high_contrast: true,
+        ..app.state.model()
+    });
+    for ink in [system.text, system.quiet] {
+        assert!(ink.contrast(system.surface) >= READABLE);
+    }
     for theme in &themes {
         let colors = Colors::new(&UiModel {
             theme,

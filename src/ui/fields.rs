@@ -80,6 +80,8 @@ pub enum Control {
     Slider(Number),
     /// Goes to a list or a dialog.
     Opens(String),
+    /// Goes to another program.
+    Leaves(String),
 }
 
 /// Counted in steps. A value from the settings file can lie between two steps.
@@ -123,7 +125,7 @@ impl Control {
                     .clamp(*number.range.start(), *number.range.end());
                 (next as f32 != number.steps).then_some(next)
             }
-            Self::Opens(_) => None,
+            Self::Opens(_) | Self::Leaves(_) => None,
         }
     }
 }

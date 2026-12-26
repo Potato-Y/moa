@@ -77,6 +77,9 @@ pub enum Effect {
     },
     ImportThemes,
     OpenThemeSite,
+    CopyVersion,
+    OpenRepository,
+    OpenLicenses,
     PickStartFolder,
     NewWindow,
     FullScreen,
@@ -323,6 +326,15 @@ impl State {
     /// Something happened that people watch, so the cursor starts a new blink.
     pub fn touch(&mut self) {
         self.activity = Instant::now();
+        self.redraw = true;
+    }
+
+    pub fn notice(&mut self, text: String) {
+        self.ui.show_banner(Banner {
+            text,
+            buttons: Vec::new(),
+            kind: BannerKind::Info,
+        });
         self.redraw = true;
     }
 
@@ -652,6 +664,12 @@ impl State {
         self.effects.push_back(Effect::Frame);
     }
 
+    pub fn open_about(&mut self) {
+        self.prepare_panel();
+        let response = self.ui.open_about();
+        self.respond(response);
+    }
+
     /// The panel shows the themes on disk and the fonts of this machine.
     fn prepare_panel(&mut self) {
         self.list_themes();
@@ -834,6 +852,9 @@ impl State {
             UiAction::RemoveTheme(name) => self.remove_theme(&name),
             UiAction::ResetPage(page) => self.reset(page),
             UiAction::OpenThemeSite => self.effects.push_back(Effect::OpenThemeSite),
+            UiAction::CopyVersion => self.effects.push_back(Effect::CopyVersion),
+            UiAction::OpenRepository => self.effects.push_back(Effect::OpenRepository),
+            UiAction::OpenLicenses => self.effects.push_back(Effect::OpenLicenses),
             UiAction::PickStartFolder => self.effects.push_back(Effect::PickStartFolder),
             UiAction::ScrollTo(offset) => {
                 if let Some(tab) = self.active_tab() {

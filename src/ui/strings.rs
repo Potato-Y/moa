@@ -63,6 +63,14 @@ strings! {
     confirm_close "실행 중인 작업이 있으면 닫기 전에 확인" "Ask before closing while something runs";
     check_updates "새 버전 자동 확인" "Check for new versions";
 
+    about "moa 정보" "About moa";
+    version "버전 {}" "Version {}";
+    copy_version "버전 정보 복사" "Copy version";
+    repository "GitHub" "GitHub";
+    repository_name "Potato-Y/moa" "Potato-Y/moa";
+    licenses "오픈 소스 라이선스" "Open source licenses";
+    copyright "© 2026 Potato-Y. MIT 라이선스로 제공됩니다." "© 2026 Potato-Y. Available under the MIT License.";
+
     reset "기본값으로" "Reset";
     reset_page "기본값으로 되돌리기" "Restore defaults";
     unset "없음" "None";
@@ -97,6 +105,8 @@ strings! {
     later "나중에" "Later";
     save_failed "설정을 저장하지 못했습니다. {}" "Could not save the settings. {}";
     remove_failed "테마를 제거하지 못했습니다. {}" "Could not remove the theme. {}";
+    version_copied "버전 정보를 복사했습니다." "Copied the version.";
+    open_failed "{}을(를) 열지 못했습니다." "Could not open {}.";
     clipboard_failed "다른 프로그램이 클립보드를 쓰고 있습니다." "Another program is using the clipboard.";
     unknown_argument "알 수 없는 인수입니다. {}" "Unknown argument: {}";
     missing_value "{} 뒤에 폴더가 필요합니다." "{} needs a folder.";

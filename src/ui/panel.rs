@@ -7,7 +7,9 @@ use super::{
     fields::{Control, Field, LOOK, TERMINAL, with_page},
     search::Search,
     strings::{Strings, strings},
-    widgets::{BLEED, BUTTON, Item, Kind, ROW, ShortcutParts, TALL_ROW, remove_button, stacked},
+    widgets::{
+        ABOUT_ROW, BLEED, BUTTON, Item, Kind, ROW, ShortcutParts, TALL_ROW, remove_button, stacked,
+    },
 };
 use crate::{
     keys::{ACTIONS, Action, Chord},
@@ -42,12 +44,14 @@ enum View {
     Fonts,
     /// Reached from the Terminal page.
     Shells,
+    /// Reached from the menu of the title bar. Goes back to this page.
+    About(Page),
 }
 
 impl View {
     fn page(self) -> Page {
         match self {
-            Self::Page(page) => page,
+            Self::Page(page) | Self::About(page) => page,
             Self::Fonts => Page::Look,
             Self::Shells => Page::Terminal,
         }
@@ -288,6 +292,7 @@ impl Panel {
             View::Page(page) => page as u8,
             View::Fonts => 4,
             View::Shells => 5,
+            View::About(_) => 6,
         }
     }
 
@@ -298,6 +303,12 @@ impl Panel {
         self.open = true;
         self.holds_keys = true;
         self.go(View::Page(page), out);
+    }
+
+    pub fn show_about(&mut self, out: &mut Response) {
+        let page = if self.open { self.page() } else { PAGES[0] };
+        self.show(page, out);
+        self.view = View::About(page);
     }
 
     /// Nobody could type in a terminal that the panel hides.
@@ -403,6 +414,7 @@ impl Panel {
             View::Page(page) => page.label(strings),
             View::Fonts => strings.font,
             View::Shells => strings.shell,
+            View::About(_) => strings.about,
         };
         if self.searching() {
             let field = RectF::new(title.x, close.y, title.width, close.height);
@@ -485,7 +497,7 @@ impl Panel {
                 };
                 column.push(Id::ResetPage, button, kind);
             }
-            View::Fonts | View::Shells => {}
+            View::Fonts | View::Shells | View::About(_) => {}
         }
     }
 
@@ -590,6 +602,37 @@ impl Panel {
                 let default = (strings.default_shell, false, chosen.is_none());
                 fill_choices(column, [default].into_iter().chain(shells));
             }
+            View::About(_) => {
+                let version = strings.version.replace("{}", env!("CARGO_PKG_VERSION"));
+                let rect = column.row(ABOUT_ROW);
+                column.push(None, rect, Kind::About(version));
+                column.y += 8.0;
+                let button = column.row(BUTTON).inset(BLEED, 0.0);
+                let kind = Kind::Button {
+                    label: strings.copy_version,
+                    enabled: true,
+                };
+                column.push(Id::CopyVersion, button, kind);
+                column.y += 8.0;
+                let line = column.row(GROUP_GAP).inset(BLEED, 0.0);
+                column.push(None, line, Kind::Line);
+                for (id, label, value) in [
+                    (Id::Repository, strings.repository, strings.repository_name),
+                    (Id::Licenses, strings.licenses, ""),
+                ] {
+                    let rect = column.row(ROW);
+                    let kind = Kind::Field {
+                        label,
+                        control: Control::Leaves(value.into()),
+                        clearable: false,
+                    };
+                    column.push(id, rect, kind);
+                }
+                column.y += 8.0;
+                let height = text.height(strings.copyright, Type::Small, column.width);
+                let note = column.row(height).inset(BLEED, 0.0);
+                column.push(None, note, Kind::Note(strings.copyright));
+            }
         }
     }
 
@@ -603,7 +646,14 @@ impl Panel {
                 .find_map(|item| (item.id == Some(id)).then_some(item.rect))
         {
             let above = rect.y - 8.0 - layout.viewport.y;
-            let below = rect.bottom() + 8.0 - layout.viewport.bottom();
+            // Nothing else brings what follows the last stop into view.
+            let last = layout.content.iter().rev().find_map(|item| item.id);
+            let bottom = if last == Some(id) {
+                layout.viewport.y + layout.content_height
+            } else {
+                rect.bottom() + 8.0
+            };
+            let below = bottom - layout.viewport.bottom();
             self.scroll = self.scroll.min(above).max(below);
         }
         self.scroll = self.scroll.clamp(0.0, layout.max_scroll());
@@ -708,6 +758,9 @@ impl Panel {
                 out.actions.push(UiAction::ResetPage(self.page()));
             }
             Id::Site => out.actions.push(UiAction::OpenThemeSite),
+            Id::CopyVersion => out.actions.push(UiAction::CopyVersion),
+            Id::Repository => out.actions.push(UiAction::OpenRepository),
+            Id::Licenses => out.actions.push(UiAction::OpenLicenses),
             Id::Field(Field::Font) => self.go(View::Fonts, out),
             Id::Field(Field::Shell) => self.go(View::Shells, out),
             Id::Field(Field::StartFolder) => out.actions.push(UiAction::PickStartFolder),
@@ -751,15 +804,16 @@ impl Panel {
         }
     }
 
-    /// Leaves a list for the page it was opened from.
+    /// Leaves a list or the information about moa for the page it was opened from.
     fn back(&mut self, out: &mut Response) {
         let origin = match self.view {
             View::Page(_) => return self.close(out),
-            View::Fonts => Field::Font,
-            View::Shells => Field::Shell,
+            View::Fonts => Some(Field::Font),
+            View::Shells => Some(Field::Shell),
+            View::About(_) => None,
         };
         self.go(View::Page(self.page()), out);
-        self.focus = Some(Id::Field(origin));
+        self.focus = origin.map(Id::Field);
     }
 
     fn bind(&mut self, row: usize, chord: Option<Chord>, model: &UiModel, out: &mut Response) {

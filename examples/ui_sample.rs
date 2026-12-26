@@ -126,6 +126,47 @@ fn main() -> Result<()> {
         stage.open(Page::Look);
         stage.press(VK_RETURN);
     })?;
+    for (look, look_name) in [(Dark, "dark"), (Light, "light"), (Contrast, "contrast")] {
+        for (size_name, size) in [
+            ("", (640.0, 640.0)),
+            ("-narrow", (320.0, 480.0)),
+            ("-tiny", (320.0, 200.0)),
+        ] {
+            for dpi in [96.0, 168.0] {
+                let name = format!("about-{look_name}{size_name}-{dpi}");
+                shoot(&name, size, dpi, look, &|stage| {
+                    stage.app.korean = look != Light;
+                    stage.open_about();
+                })?;
+            }
+        }
+    }
+    for tabs in 1..=5 {
+        let look = if tabs % 2 == 1 { Dark } else { Light };
+        shoot(&format!("about-focus-{tabs}"), wide, 96.0, look, &|stage| {
+            stage.open_about();
+            for _ in 0..tabs {
+                stage.press(VK_TAB);
+            }
+        })?;
+    }
+    shoot("about-tiny-end", (320.0, 200.0), 168.0, Dark, &|stage| {
+        stage.open_about();
+        stage.press(VK_TAB);
+        stage.press(VK_TAB);
+    })?;
+    shoot("about-hover", (640.0, 640.0), 168.0, Dark, &|stage| {
+        stage.open_about();
+        stage.hover(500.0, 231.0);
+    })?;
+    shoot("about-copied", wide, 96.0, Light, &|stage| {
+        stage.open_about();
+        stage.ui.show_banner(Banner {
+            text: "버전 정보를 복사했습니다.".into(),
+            buttons: Vec::new(),
+            kind: BannerKind::Info,
+        });
+    })?;
     shoot("narrow", (420.0, 480.0), 96.0, Dark, &|stage| {
         stage.tabs(3);
         stage.open(Page::Terminal);
@@ -404,6 +445,11 @@ impl<'a> Stage<'a> {
 
     fn open(&mut self, page: Page) {
         self.ui.open_panel(page);
+        self.settled().expect("the sample cannot be drawn");
+    }
+
+    fn open_about(&mut self) {
+        self.ui.open_about();
         self.settled().expect("the sample cannot be drawn");
     }
 

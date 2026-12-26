@@ -25,6 +25,7 @@ use crate::{
     model::{Frame, PixelRect},
     settings::Settings,
     ui::{DropHint, chord_text},
+    vt,
 };
 use dialogs::MenuItem;
 use state::{Effect, State};
@@ -50,7 +51,7 @@ use windows::{
         },
         UI::{
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
-            Shell::ShellExecuteW,
+            Shell::{SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW, ShellExecuteExW},
             WindowsAndMessaging::{
                 DestroyWindow, DispatchMessageW, FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO,
                 FlashWindowEx, IDCANCEL, IDOK, MB_OK, MESSAGEBOX_RESULT, MSG, MWMO_INPUTAVAILABLE,
@@ -60,10 +61,13 @@ use windows::{
             },
         },
     },
-    core::w,
+    core::{HSTRING, PCWSTR, w},
 };
 
-const THEME_SITE: windows::core::PCWSTR = w!("https://iterm2colorschemes.com");
+const THEME_SITE: &str = "https://iterm2colorschemes.com";
+const REPOSITORY: &str = "https://github.com/Potato-Y/moa";
+/// Next to moa.exe.
+const LICENSES: &str = "THIRD-PARTY-NOTICES.txt";
 
 /// One window. Lives on the thread that made it.
 pub struct App {
@@ -259,11 +263,20 @@ impl App {
                     state.change(settings);
                 }
             }
-            Effect::OpenThemeSite => {
-                let (open, none) = (w!("open"), windows::core::PCWSTR::null());
-                let window = Some(self.window);
-                unsafe { ShellExecuteW(window, open, THEME_SITE, none, none, SW_SHOWNORMAL) };
+            Effect::OpenThemeSite => self.open_outside(THEME_SITE),
+            Effect::CopyVersion => {
+                let copied = clipboard::write(self.window, vt::VERSION);
+                let mut state = self.state.borrow_mut();
+                match copied {
+                    Ok(()) => state.notice(strings.version_copied.into()),
+                    Err(_) => state.clipboard_problem(),
+                }
             }
+            Effect::OpenRepository => self.open_outside(REPOSITORY),
+            Effect::OpenLicenses => match env::current_exe() {
+                Ok(program) => self.open_outside(program.with_file_name(LICENSES)),
+                Err(error) => self.state.borrow_mut().problem(error.to_string()),
+            },
             Effect::NewWindow => {
                 let started = env::current_exe().and_then(|program| {
                     let mut command = Command::new(program);
@@ -289,6 +302,27 @@ impl App {
                 let _ = unsafe { FlashWindowEx(&flash) };
             }
             Effect::Update => self.update(),
+        }
+    }
+
+    /// Opens a site or a file in the program that people chose for it.
+    fn open_outside(&self, target: impl AsRef<Path>) {
+        let target = target.as_ref();
+        let file = HSTRING::from(target);
+        let mut call = SHELLEXECUTEINFOW {
+            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_FLAG_NO_UI,
+            hwnd: self.window,
+            lpVerb: w!("open"),
+            lpFile: PCWSTR(file.as_ptr()),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        if let Err(error) = unsafe { ShellExecuteExW(&mut call) } {
+            let mut state = self.state.borrow_mut();
+            let text = state.scene.strings().open_failed;
+            let text = text.replace("{}", &target.display().to_string());
+            state.problem(format!("{text} {error}"));
         }
     }
 
@@ -429,6 +463,7 @@ impl App {
         enum Choice {
             Run(Action),
             Shell(usize),
+            About,
         }
         let run = |action| match self.item(action, true) {
             MenuItem::Choice {
@@ -461,6 +496,13 @@ impl App {
             MenuItem::Separator,
             run(Action::FullScreen),
             run(Action::Settings),
+            MenuItem::Separator,
+            MenuItem::Choice {
+                value: Choice::About,
+                label: self.state.borrow().scene.strings().about.into(),
+                shortcut: String::new(),
+                enabled: true,
+            },
         ]);
         let mut at = POINT {
             x: (corner.0 * scale) as i32,
@@ -477,6 +519,7 @@ impl App {
                 let command = state.scene.shells[index].command.clone();
                 state.new_tab(Some(command));
             }
+            Some(Choice::About) => state.open_about(),
             None => {}
         }
     }
@@ -561,9 +604,10 @@ mod tests {
     use super::*;
     use crate::{
         keys::Chord,
+        model::Mods,
         settings::Bell,
         theme,
-        ui::{BannerAction, Page, Response, UiAction},
+        ui::{BannerAction, BannerKind, Page, Response, UiAction},
     };
     use std::{fs, slice, sync::Mutex, thread};
     use windows::{
@@ -580,7 +624,10 @@ mod tests {
                 StationsAndDesktops::*,
                 Threading::{CreateMutexW, OpenMutexW},
             },
-            UI::WindowsAndMessaging::*,
+            UI::{
+                Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_UP},
+                WindowsAndMessaging::*,
+            },
         },
         core::w,
     };
@@ -971,6 +1018,41 @@ mod tests {
         ask(&app, UNDO);
         assert_eq!(theme(), theme::LIGHT);
         assert!(!offers_undo(&app));
+        close(&app, folder);
+    }
+
+    #[test]
+    fn the_last_entry_of_the_menu_opens_the_information_about_moa() {
+        leave_the_desktop();
+        let (app, folder) = open("about");
+        assert!(!app.state.borrow().ui.panel_open());
+        // The menu takes these from the queue. Up goes to its end.
+        for key in [VK_UP, VK_RETURN] {
+            let key = WPARAM(key.0.into());
+            unsafe { PostMessageW(Some(app.window()), WM_KEYDOWN, key, LPARAM(0)) }.unwrap();
+        }
+        app.main_menu((900.0, 32.0));
+        {
+            // Escape closes a page of the settings, but goes back from this.
+            let state = &mut *app.state.borrow_mut();
+            assert!(state.ui.panel_open());
+            state.ui.key(VK_ESCAPE.0, Mods(0), &state.scene.model());
+            assert!(state.ui.panel_open());
+        }
+        close(&app, folder);
+    }
+
+    #[test]
+    fn a_file_that_does_not_open_is_a_problem_people_see() {
+        leave_the_desktop();
+        let (app, folder) = open("licenses");
+        // Nothing puts the file next to a test program.
+        ask(&app, UiAction::OpenLicenses);
+        let state = app.state.borrow();
+        let banner = state.ui.banner().unwrap();
+        assert_eq!(banner.kind, BannerKind::Problem);
+        assert!(banner.text.contains(LICENSES), "{}", banner.text);
+        drop(state);
         close(&app, folder);
     }
 

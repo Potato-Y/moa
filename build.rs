@@ -50,4 +50,9 @@ fn main() {
     embed_resource::compile_for("assets/moa.rc", ["moa"], embed_resource::NONE)
         .manifest_required()
         .unwrap();
+    // The samples show the icon too.
+    println!("cargo::rustc-link-arg-examples=-B{}", out_dir.display());
+    embed_resource::compile_for_examples("assets/moa.rc", embed_resource::NONE)
+        .manifest_required()
+        .unwrap();
 }

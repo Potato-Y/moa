@@ -2,19 +2,29 @@
 
 use super::{Id, RectF, SizeF, colors::Colors, motion::Motion};
 use crate::model::Rgb;
+use std::cell::OnceCell;
 use std::ops::Range;
 use windows::Foundation::Numerics::{Matrix3x2, Vector2};
 use windows::Win32::Graphics::{
     Direct2D::{
         Common::{D2D_RECT_F, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN},
         D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_CLIP,
-        D2D1_ELLIPSE, D2D1_LINE_JOIN_ROUND, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
-        D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, ID2D1DeviceContext, ID2D1Factory, ID2D1SolidColorBrush,
-        ID2D1StrokeStyle,
+        D2D1_ELLIPSE, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_LINE_JOIN_ROUND,
+        D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+        ID2D1DeviceContext, ID2D1Factory, ID2D1SolidColorBrush, ID2D1StrokeStyle,
     },
     DirectWrite::*,
+    Imaging::{
+        CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICBitmapSource,
+        IWICImagingFactory, WICConvertBitmapSource,
+    },
 };
-use windows::core::{HSTRING, Result, w};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    DestroyIcon, HICON, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW,
+};
+use windows::core::{HSTRING, PCWSTR, Result, w};
 
 /// The newer face is drawn for small sizes, but Windows 10 does not have it.
 const FAMILIES: [&str; 2] = ["Segoe UI Variable Text", "Segoe UI"];
@@ -26,15 +36,17 @@ pub enum Type {
     Small,
     SmallStrong,
     Title,
+    Large,
 }
 
 impl Type {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Body,
         Self::Strong,
         Self::Small,
         Self::SmallStrong,
         Self::Title,
+        Self::Large,
     ];
 
     const fn size(self) -> f32 {
@@ -42,6 +54,7 @@ impl Type {
             Self::Body | Self::Strong => 13.0,
             Self::Small | Self::SmallStrong => 12.0,
             Self::Title => 15.0,
+            Self::Large => 22.0,
         }
     }
 
@@ -50,6 +63,7 @@ impl Type {
             Self::Body | Self::Strong => 18.0,
             Self::Small | Self::SmallStrong => 16.0,
             Self::Title => 20.0,
+            Self::Large => 28.0,
         }
     }
 
@@ -64,7 +78,7 @@ impl Type {
 pub struct Text {
     factory: IDWriteFactory,
     /// By `Type as usize`, each with its ellipsis.
-    formats: [(IDWriteTextFormat, IDWriteInlineObject); 5],
+    formats: [(IDWriteTextFormat, IDWriteInlineObject); 6],
 }
 
 impl Text {
@@ -94,10 +108,10 @@ impl Text {
                 Ok((format, ellipsis))
             }
         });
-        let [a, b, c, d, e] = formats;
+        let [a, b, c, d, e, f] = formats;
         Ok(Self {
             factory,
-            formats: [a?, b?, c?, d?, e?],
+            formats: [a?, b?, c?, d?, e?, f?],
         })
     }
 
@@ -230,6 +244,7 @@ pub enum Icon {
     Check,
     Back,
     Forward,
+    Leave,
     Reset,
     Alert,
 }
@@ -248,6 +263,10 @@ impl Icon {
             Self::Check => vec![vec![(-5.0, 0.5), (-1.5, 4.0), (5.0, -3.5)]],
             Self::Back => vec![vec![(2.0, -4.5), (-2.5, 0.0), (2.0, 4.5)]],
             Self::Forward => vec![vec![(-1.5, -4.0), (2.5, 0.0), (-1.5, 4.0)]],
+            Self::Leave => vec![
+                vec![(-4.0, 3.25), (2.5, -3.25)],
+                vec![(-2.5, -3.25), (2.5, -3.25), (2.5, 1.75)],
+            ],
             // Three quarters of a circle that ends in an arrow at the top left.
             Self::Reset => {
                 let arc = (0..=24).map(|step| {
@@ -264,6 +283,35 @@ impl Icon {
     }
 }
 
+/// The icon of moa in its largest size, or `None` in a program without it. Loaded when it is first
+/// drawn.
+pub type AppIcon = OnceCell<Option<IWICBitmapSource>>;
+
+fn load_app_icon() -> Result<IWICBitmapSource> {
+    const LARGEST: i32 = 256;
+    unsafe {
+        let program = GetModuleHandleW(None)?.into();
+        #[expect(
+            clippy::manual_dangling_ptr,
+            reason = "a resource number, not a pointer"
+        )]
+        let name = PCWSTR(1 as *const u16);
+        let icon = LoadImageW(
+            Some(program),
+            name,
+            IMAGE_ICON,
+            LARGEST,
+            LARGEST,
+            LR_DEFAULTCOLOR,
+        )?;
+        let icon = HICON(icon.0);
+        let bitmap = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
+            .and_then(|factory: IWICImagingFactory| factory.CreateBitmapFromHICON(icon));
+        let _ = DestroyIcon(icon);
+        WICConvertBitmapSource(&GUID_WICPixelFormat32bppPBGRA, &bitmap?)
+    }
+}
+
 /// Draws one frame of the interface.
 pub struct Canvas<'a> {
     dc: &'a ID2D1DeviceContext,
@@ -274,6 +322,7 @@ pub struct Canvas<'a> {
     scale: f32,
     alpha: f32,
     pub text: &'a Text,
+    app_icon: &'a AppIcon,
     pub motion: &'a mut Motion,
     pub colors: Colors,
     /// What the pointer is on, and which part of it.
@@ -284,6 +333,7 @@ impl<'a> Canvas<'a> {
     pub fn new(
         dc: &'a ID2D1DeviceContext,
         text: &'a Text,
+        app_icon: &'a AppIcon,
         motion: &'a mut Motion,
         colors: Colors,
         hover: Option<(Id, u8)>,
@@ -308,6 +358,7 @@ impl<'a> Canvas<'a> {
                 scale: dpi / 96.0,
                 alpha: 1.0,
                 text,
+                app_icon,
                 motion,
                 colors,
                 hover,
@@ -440,6 +491,19 @@ impl<'a> Canvas<'a> {
                 sink.Close()?;
                 self.dc
                     .DrawGeometry(&path, self.ink(color), 1.5, &self.round);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn app_icon(&self, rect: RectF) -> Result<()> {
+        if let Some(icon) = self.app_icon.get_or_init(|| load_app_icon().ok()) {
+            let rect = self.snapped(rect);
+            let smooth = D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC;
+            unsafe {
+                let bitmap = self.dc.CreateBitmapFromWicBitmap(icon, None)?;
+                self.dc
+                    .DrawBitmap(&bitmap, Some(&rect), self.alpha, smooth, None, None);
             }
         }
         Ok(())
