@@ -75,6 +75,16 @@ const FOREIGN_VARIABLES: [&str; 11] = [
 ];
 const FOREIGN_PREFIXES: [&str; 2] = ["WEZTERM_", "ALACRITTY_"];
 
+/// Tells programs that moa shows images when a multiplexer like herdr hides `TERM_PROGRAM` from
+/// them. It hands these on.
+const IMAGE_DEFAULTS: [(&str, &str); 3] = [
+    ("CLAUDE_CODE_FORCE_TERMINAL_IMAGES", "1"),
+    ("AGY_CLI_GRAPHICS", "kitty"),
+    // Codex on Windows has no switch of its own. It only looks whether this one exists.
+    // WEZTERM_EXECUTABLE would make other programs use the protocol of WezTerm.
+    ("WEZTERM_VERSION", "moa"),
+];
+
 #[derive(Clone, Debug, Default)]
 pub struct SpawnOptions {
     /// A command line. `None` starts PowerShell.
@@ -453,6 +463,7 @@ fn environment_block(
         ("COLORTERM", "truecolor"),
     ];
     let own = own.map(|(name, value)| (name.into(), value.into()));
+    let images = IMAGE_DEFAULTS.map(|(name, value)| (name.into(), value.into()));
     let added = added
         .iter()
         .map(|(name, value)| (name.into(), value.into()));
@@ -464,8 +475,9 @@ fn environment_block(
                 .any(|prefix| name.starts_with(prefix))
     };
     // Windows ignores case in names and wants the block sorted that way.
-    let variables: BTreeMap<OsString, (OsString, OsString)> = inherited
-        .filter(|(name, _)| !foreign(name))
+    let variables: BTreeMap<OsString, (OsString, OsString)> = images
+        .into_iter()
+        .chain(inherited.filter(|(name, _)| !foreign(name)))
         .chain(own)
         .chain(added)
         .map(|(name, value)| (name.to_ascii_uppercase(), (name, value)))
@@ -520,6 +532,8 @@ mod tests {
             ("HERDR_PANE_ID", "p"),
             ("HERDR_CONFIG_PATH", "keep"),
             ("Term_Program", "other"),
+            ("AGY_CLI_GRAPHICS", "off"),
+            ("WEZTERM_VERSION", "20260117"),
             ("Path", "C:\\"),
             ("=C:", "C:\\"),
         ];
@@ -532,8 +546,9 @@ mod tests {
         assert_eq!(
             String::from_utf16(&block).unwrap(),
             format!(
-                "=C:=C:\\\0Added=한글\0COLORTERM=truecolor\0HERDR_CONFIG_PATH=keep\0\
-                 MOA_VERSION={}\0PATH=D:\\\0TERM_PROGRAM=ghostty\0TERM_PROGRAM_VERSION=1.4.0\0\0",
+                "=C:=C:\\\0Added=한글\0AGY_CLI_GRAPHICS=off\0CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1\0\
+                 COLORTERM=truecolor\0HERDR_CONFIG_PATH=keep\0MOA_VERSION={}\0PATH=D:\\\0\
+                 TERM_PROGRAM=ghostty\0TERM_PROGRAM_VERSION=1.4.0\0WEZTERM_VERSION=moa\0\0",
                 env!("CARGO_PKG_VERSION")
             )
         );
