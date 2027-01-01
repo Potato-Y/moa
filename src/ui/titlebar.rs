@@ -192,18 +192,13 @@ impl TitleBar {
             return Ok(());
         }
         let colors = canvas.colors.clone();
-        // Windows draws its buttons through the corner that stays empty.
-        let corner = model.window.caption_buttons;
+        // Windows draws its buttons and the color of the bar through the corner that stays empty. In a
+        // maximized window the buttons reach further down than it says.
         let left = RectF {
-            width: self.rect.width - corner.width,
+            width: self.rect.width - model.window.caption_buttons.width,
             ..self.rect
         };
         canvas.fill(left, 0.0, colors.bar);
-        let below = self.rect.height - corner.height;
-        if below > 0.0 {
-            let rest = RectF::new(left.right(), corner.height, corner.width, below);
-            canvas.fill(rest, 0.0, colors.bar);
-        }
 
         let ink = if model.window.active {
             colors.bar_text
