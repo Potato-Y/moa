@@ -5,6 +5,8 @@ use super::{
     Id, Page, RectF, Response, SizeF, UiAction, UiModel,
     draw::{Canvas, Icon, Text, Type},
     fields::{Control, Field, LOOK, TERMINAL, with_page},
+    overlay::paint_thumb,
+    panel_thumb,
     search::Search,
     strings::{Strings, strings},
     widgets::{
@@ -13,7 +15,7 @@ use super::{
 };
 use crate::{
     keys::{ACTIONS, Action, Chord},
-    model::Mods,
+    model::{Mods, Rgb},
     settings::Settings,
     update::Status,
 };
@@ -91,6 +93,7 @@ pub struct Panel {
 }
 
 pub struct Layout {
+    view: View,
     pub frame: RectF,
     /// Where the content shows. It is laid out as if it were not scrolled.
     pub viewport: RectF,
@@ -101,6 +104,18 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// 1 for a list, which lies to the right of its page, and 0 for everything else.
+    pub fn depth(&self) -> f32 {
+        f32::from(matches!(self.view, View::Fonts | View::Shells))
+    }
+
+    /// Whether these can lie side by side in the panel, as a page and its list do.
+    pub fn fits_beside(&self, other: &Self) -> bool {
+        let about = |layout: &Self| matches!(layout.view, View::About(_));
+        let same_page = self.view.page() == other.view.page();
+        same_page && !about(self) && !about(other) && self.frame == other.frame
+    }
+
     pub fn max_scroll(&self) -> f32 {
         (self.content_height - self.viewport.height).max(0.0)
     }
@@ -484,6 +499,7 @@ impl Panel {
             self.finish(&mut content, text, model, strings);
         }
         Layout {
+            view: self.view,
             frame,
             viewport,
             content_height: content.y + 8.0 - viewport.y,
@@ -696,13 +712,18 @@ impl Panel {
         self.scroll = self.scroll.clamp(0.0, layout.max_scroll());
     }
 
+    /// Each view comes with its scroll. `at` is 0 on a page, 1 in its list, and in between while
+    /// `leaving` makes room for `shown`.
     pub fn paint(
         &self,
         canvas: &mut Canvas,
         model: &UiModel,
-        layout: &Layout,
-        scroll: f32,
+        shown: &(Layout, f32),
+        leaving: Option<&(Layout, f32)>,
+        at: f32,
+        thumb_held: bool,
     ) -> Result<()> {
+        let (layout, _) = shown;
         let focused = if self.ring {
             self.focused(layout)
         } else {
@@ -715,6 +736,40 @@ impl Panel {
         };
         let ring = |item: &Item| (item.id.is_some() && item.id == focused).then_some(color);
         canvas.raise(layout.frame, RADIUS, 28.0);
+        let inside = layout.frame.inset(1.0, 1.0);
+        canvas.clipped(inside, |canvas| {
+            for (layout, scroll) in leaving.into_iter().chain([shown]) {
+                let away = (layout.depth() - at) * layout.frame.width;
+                canvas.shifted(away, 0.0, |canvas| {
+                    Self::paint_view(canvas, model, layout, *scroll, &ring)?;
+                    if let Some(thumb) = panel_thumb(layout, *scroll) {
+                        paint_thumb(canvas, Id::PanelThumb, thumb, thumb_held);
+                    }
+                    Ok(())
+                })?;
+            }
+            Ok(())
+        })?;
+        if let Some(close) = layout.item(Id::ClosePanel) {
+            // Hides the titles that pass by.
+            let behind = RectF {
+                width: inside.right() - close.rect.x,
+                ..close.rect
+            };
+            canvas.fill(behind, 0.0, canvas.colors.surface);
+            close.paint(canvas, model, ring(close))?;
+        }
+        Ok(())
+    }
+
+    /// Everything but the close button, which stays in place when the view changes.
+    fn paint_view(
+        canvas: &mut Canvas,
+        model: &UiModel,
+        layout: &Layout,
+        scroll: f32,
+        ring: &impl Fn(&Item) -> Option<Rgb>,
+    ) -> Result<()> {
         let viewport = layout.viewport;
         // The last row must not poke out of the round corners.
         let mut visible = viewport.inset(1.0, 0.0);
@@ -736,7 +791,8 @@ impl Panel {
         if !layout.footer.is_empty() {
             canvas.hairline(viewport.x + 1.0, viewport.bottom(), viewport.width - 2.0);
         }
-        for item in layout.header.iter().chain(&layout.footer) {
+        let fixed = layout.header.iter().chain(&layout.footer);
+        for item in fixed.filter(|item| item.id != Some(Id::ClosePanel)) {
             item.paint(canvas, model, ring(item))?;
         }
         Ok(())

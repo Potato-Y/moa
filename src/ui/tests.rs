@@ -1,7 +1,7 @@
 use super::colors::{Colors, READABLE};
 use super::*;
 use crate::keys::{ACTIONS, Chord};
-use crate::model::CursorShape;
+use crate::model::{CursorShape, ImagePixels};
 use crate::render::Gfx;
 use crate::settings::{Bell, RightClick};
 use crate::theme;
@@ -883,6 +883,53 @@ fn many_tabs_scroll_and_the_active_one_stays_visible() {
     assert!(!over_terminal.consumed);
 }
 
+/// The first column of the title bar that is not empty.
+fn first_ink(gfx: &Gfx) -> usize {
+    let image = gfx.pixels().unwrap();
+    let pixels = image.rgba.as_chunks::<4>().0;
+    let width = image.width as usize;
+    let empty = |x: usize| (0..32).all(|y| pixels[y * width + x] == pixels[0]);
+    (0..width).find(|x| !empty(*x)).unwrap()
+}
+
+#[test]
+fn a_lone_title_glides_to_its_tab_when_the_second_one_opens() {
+    let gfx = gfx();
+    for title in [
+        "moa",
+        "A title that is much too long for the width of one tab",
+    ] {
+        let open_second = |app: &mut App| {
+            app.tabs(2);
+            app.state.tabs[0].title = title.into();
+            app.state.active = 1;
+        };
+        let mut settled = App::new();
+        open_second(&mut settled);
+        assert!(!settled.paint(&gfx, Instant::now()));
+        let end = gfx.pixels().unwrap();
+
+        let mut app = App::new();
+        app.state.tabs[0].title = title.into();
+        let start = Instant::now();
+        app.paint(&gfx, start);
+        let alone = first_ink(&gfx);
+        open_second(&mut app);
+        app.paint(&gfx, start);
+        let mut last = first_ink(&gfx);
+        // The letters in a tab are a little thinner.
+        assert!(last.abs_diff(alone) <= 1, "{title}: {alone} to {last}");
+        for time in (20..200).step_by(20) {
+            assert!(app.paint(&gfx, start + millis(time)));
+            let x = first_ink(&gfx);
+            assert!(x <= last, "{title}: {last} to {x} after {time} ms");
+            last = x;
+        }
+        assert!(!app.paint(&gfx, start + millis(200)));
+        assert!(gfx.pixels().unwrap() == end, "{title}");
+    }
+}
+
 #[test]
 fn the_window_drags_from_the_empty_title_bar_only() {
     let mut app = App::new();
@@ -1378,10 +1425,12 @@ fn nothing_moves_when_motion_is_reduced() {
         app.state.reduce_motion = reduce_motion;
         let start = Instant::now();
         app.paint(&gfx, start);
-        let steps: [fn(&mut App); 6] = [
+        let steps: [fn(&mut App); 8] = [
             |app| {
                 app.ui.open_panel(Page::Look);
             },
+            |app| app.keys(&[VK_RETURN]),
+            |app| app.keys(&[VK_ESCAPE]),
             |app| app.tabs(2),
             |app| app.keys(&[VK_TAB, VK_TAB, VK_TAB, VK_TAB, VK_TAB, VK_TAB, VK_SPACE]),
             |app| {
@@ -1419,4 +1468,112 @@ fn an_animation_can_be_turned_around() {
     assert!(gfx.pixels().unwrap() == half);
     app.paint(&gfx, start + millis(300));
     assert!(gfx.pixels().unwrap() == closed);
+}
+
+/// How far the panel is pushed from the page to its list, when the page is cut off on the left and
+/// the list on the right. Looks at what is below the title.
+fn pushed(
+    frame: RectF,
+    now: &ImagePixels,
+    page: &ImagePixels,
+    list: &ImagePixels,
+) -> Option<usize> {
+    let (left, right) = (frame.x as usize + 1, frame.right() as usize - 1);
+    let (top, bottom) = (frame.y as usize + 48, frame.bottom() as usize - 12);
+    let part = |image: &ImagePixels, y: usize, from: usize, to: usize| {
+        let row = y * image.width as usize;
+        image.rgba[(row + from) * 4..(row + to) * 4].to_vec()
+    };
+    // The edges of the panel, one pixel each, lie between the two.
+    (1..right - left - 2).find(|by| {
+        (top..bottom).all(|y| {
+            part(now, y, left, right - by) == part(page, y, left + by, right)
+                && part(now, y, right - by + 2, right) == part(list, y, left, left + by - 2)
+        })
+    })
+}
+
+#[test]
+fn a_list_pushes_its_page_away_and_back() {
+    let gfx = gfx();
+    for (page, field) in [(Page::Look, Field::Font), (Page::Terminal, Field::Shell)] {
+        let mut app = App::open(page);
+        let mut now = Instant::now();
+        app.paint(&gfx, now);
+        now += millis(500);
+        let mut shoot = |app: &mut App, after: u64| {
+            now += millis(after);
+            app.paint(&gfx, now);
+            gfx.pixels().unwrap()
+        };
+        let on_page = shoot(&mut app, 0);
+        let frame = app.ui.panel_layout(&app.state.model()).unwrap().frame;
+        let choose = |app: &mut App, id: Id| {
+            app.click_on(id);
+            app.pointer(PointerKind::Leave, (0.0, 0.0));
+        };
+
+        app.state.reduce_motion = true;
+        choose(&mut app, Id::Field(field));
+        let in_list = shoot(&mut app, 0);
+        choose(&mut app, Id::Back);
+        assert!(shoot(&mut app, 0) == on_page);
+        app.state.reduce_motion = false;
+
+        choose(&mut app, Id::Field(field));
+        assert!(shoot(&mut app, 0) == on_page);
+        let early = pushed(frame, &shoot(&mut app, 30), &on_page, &in_list).unwrap();
+        let late = pushed(frame, &shoot(&mut app, 30), &on_page, &in_list).unwrap();
+        assert!(early < late);
+        assert!(shoot(&mut app, 300) == in_list);
+
+        choose(&mut app, Id::Back);
+        assert!(shoot(&mut app, 0) == in_list);
+        let early = pushed(frame, &shoot(&mut app, 30), &on_page, &in_list).unwrap();
+        let late = pushed(frame, &shoot(&mut app, 30), &on_page, &in_list).unwrap();
+        assert!(early > late);
+        assert!(shoot(&mut app, 300) == on_page);
+    }
+}
+
+#[test]
+fn a_list_can_be_left_before_it_is_there() {
+    let gfx = gfx();
+    let mut app = App::open(Page::Look);
+    let start = Instant::now();
+    app.paint(&gfx, start);
+    app.paint(&gfx, start + millis(500));
+    let page = gfx.pixels().unwrap();
+    app.click_on(Id::Field(Field::Font));
+    app.pointer(PointerKind::Leave, (0.0, 0.0));
+    app.paint(&gfx, start + millis(500));
+    app.paint(&gfx, start + millis(560));
+    let half = gfx.pixels().unwrap();
+    assert!(half != page);
+    app.click_on(Id::Back);
+    app.pointer(PointerKind::Leave, (0.0, 0.0));
+    app.paint(&gfx, start + millis(560));
+    assert!(gfx.pixels().unwrap() == half);
+    app.paint(&gfx, start + millis(800));
+    assert!(gfx.pixels().unwrap() == page);
+}
+
+#[test]
+fn the_information_about_moa_replaces_a_list_at_once() {
+    let gfx = gfx();
+    let start = Instant::now();
+    let mut settled = App::open(Page::Look);
+    settled.open_about();
+    settled.paint(&gfx, start);
+    settled.paint(&gfx, start + millis(500));
+    let about = gfx.pixels().unwrap();
+
+    let mut app = App::open(Page::Look);
+    app.keys(&[VK_RETURN]);
+    app.paint(&gfx, start);
+    app.paint(&gfx, start + millis(500));
+    app.open_about();
+    app.ui.panel.ring = false;
+    app.paint(&gfx, start + millis(500));
+    assert!(gfx.pixels().unwrap() == about);
 }
