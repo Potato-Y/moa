@@ -1021,7 +1021,8 @@ fn a_tab_glides_to_its_lone_title_when_the_other_one_closes() {
                 let color = row(now.0 - 4);
                 let pairs = color.iter().zip(&bar);
                 let left: u32 = pairs.map(|(a, b)| u32::from(a.abs_diff(*b))).sum();
-                assert!(left <= weight, "{step}");
+                // Each of the three colors may round either way.
+                assert!(left <= weight.saturating_add(3), "{step}");
                 if time == 20 {
                     assert!(left > 0 && now.0 != first.0 && now.0 != goal.0, "{step}");
                 }
