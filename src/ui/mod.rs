@@ -940,7 +940,8 @@ impl Ui {
 
         let motion = &mut self.motion;
         let tab_scroll = motion.value((Id::TitleBar, 1), self.tabs.scroll, self.tabs.scroll, 120);
-        let bar = TitleBar::new(size, model, tab_scroll, growing);
+        let mut bar = TitleBar::new(size, model, tab_scroll, growing);
+        bar.glide(growing, &self.text, model);
 
         let open = motion.value((Id::Panel, 1), f32::from(self.panel.open), 0.0, 180);
         let panel = (open > 0.0).then(|| self.any_panel_layout(model));
@@ -1058,7 +1059,10 @@ impl Ui {
             (tabs.count, tabs.active, tabs.width) = (count, model.active_tab, self.size.width);
         }
         let (index, closing) = tabs.growing?;
-        let progress = self.motion.value(KEY, 1.0, 0.0, 140);
+        // The title of a lone tab has a longer way to go.
+        let far = (count, index, closing) == (2, 1, false);
+        let time = if far { 200 } else { 140 };
+        let progress = self.motion.value(KEY, 1.0, 0.0, time);
         if progress == 1.0 {
             tabs.growing = None;
             return None;
