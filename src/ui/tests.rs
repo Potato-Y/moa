@@ -1117,6 +1117,27 @@ fn the_part_above_the_screen_only_moves_everything_down() {
 }
 
 #[test]
+fn nothing_covers_the_caption_buttons() {
+    let gfx = gfx();
+    // At normal size and maximized. Maximized, the buttons reach further down than Windows says.
+    for overhang in [0.0, 8.0] {
+        let mut app = App::new();
+        app.state.window.overhang = overhang;
+        app.state.window.caption_buttons.height = 30.0;
+        app.paint(&gfx, Instant::now());
+        let image = gfx.pixels().unwrap();
+        let bar = app.bar().rect;
+        let corner = bar.width - app.state.window.caption_buttons.width;
+        for y in 0..bar.height as usize {
+            let row = &image.rgba.as_chunks::<4>().0[y * image.width as usize..];
+            let painted = |x: &usize| row[*x][3] != 0;
+            let width = (0..image.width as usize).take_while(painted).count();
+            assert_eq!(width, corner as usize, "row {y}, overhang {overhang}");
+        }
+    }
+}
+
+#[test]
 fn the_scroll_thumb_can_be_dragged() {
     let mut app = App::new();
     app.ui.set_scroll(Scrollbar {
