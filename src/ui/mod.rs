@@ -375,6 +375,13 @@ struct Tabs {
     growing: Option<(usize, bool)>,
 }
 
+/// The views of the panel as last drawn, each with its scroll.
+#[derive(Default)]
+struct Views {
+    shown: Option<(Layout, f32)>,
+    leaving: Option<(Layout, f32)>,
+}
+
 /// Holds no graphics resources, so it outlives a lost device.
 pub struct Ui {
     text: Text,
@@ -390,6 +397,7 @@ pub struct Ui {
     press: Press,
     tabs: Tabs,
     panel: Panel,
+    views: Views,
     banner: Option<ShownBanner>,
     /// A question that another banner went before.
     waiting: Option<Banner>,
@@ -414,6 +422,7 @@ impl Ui {
             press: Press::None,
             tabs: Tabs::default(),
             panel: Panel::new(),
+            views: Views::default(),
             banner: None,
             waiting: None,
             scrollbar: Scrollbar::default(),
@@ -945,6 +954,7 @@ impl Ui {
 
         let open = motion.value((Id::Panel, 1), f32::from(self.panel.open), 0.0, 180);
         let panel = (open > 0.0).then(|| self.any_panel_layout(model));
+        let at = self.follow_panel(panel.as_ref());
 
         if std::mem::take(&mut self.thumb_used) {
             self.thumb_since = Some(now);
@@ -997,7 +1007,7 @@ impl Ui {
             })?;
         }
         bar.paint(&mut canvas, model)?;
-        if let Some(layout) = &panel {
+        if let Some(layout) = panel {
             let away = (1.0 - open) * (size.width - layout.frame.x + 28.0);
             let key = (Id::Panel, 2 + self.panel.view_index());
             let scroll = canvas
@@ -1005,13 +1015,13 @@ impl Ui {
                 .value(key, self.panel.scroll, self.panel.scroll, 100)
                 // The list may have become shorter.
                 .min(layout.max_scroll());
+            let shown = (layout, scroll);
+            let leaving = self.views.leaving.as_ref();
+            let held = held(Id::PanelThumb);
             canvas.shifted(away, 0.0, |canvas| {
-                self.panel.paint(canvas, model, layout, scroll)?;
-                if let Some(thumb) = panel_thumb(layout, scroll) {
-                    paint_thumb(canvas, Id::PanelThumb, thumb, held(Id::PanelThumb));
-                }
-                Ok(())
+                self.panel.paint(canvas, model, &shown, leaving, at, held)
             })?;
+            self.views.shown = Some(shown);
         }
         if let (Some(layout), Some(shown)) = (&banner, &self.banner) {
             canvas.shifted(0.0, (1.0 - banner_alpha) * 8.0, |canvas| {
@@ -1072,6 +1082,25 @@ impl Ui {
             share: if closing { 1.0 - progress } else { progress },
             closing,
         })
+    }
+
+    /// Notices when the panel goes to a list or back. Returns how much of the list is in view, from
+    /// 0 to 1.
+    fn follow_panel(&mut self, layout: Option<&Layout>) -> f32 {
+        let views = &mut self.views;
+        let Some(layout) = layout else {
+            *views = Views::default();
+            return 0.0;
+        };
+        let depth = layout.depth();
+        let at = self.motion.value((Id::Back, 1), depth, depth, 180);
+        if let Some(left) = views.shown.take_if(|(shown, _)| shown.depth() != depth) {
+            views.leaving = Some(left);
+        }
+        views
+            .leaving
+            .take_if(|(left, _)| at == depth || !left.fits_beside(layout));
+        if views.leaving.is_some() { at } else { depth }
     }
 
     /// The tooltip for what the pointer is on, and what it belongs to.
