@@ -883,6 +883,53 @@ fn many_tabs_scroll_and_the_active_one_stays_visible() {
     assert!(!over_terminal.consumed);
 }
 
+/// The first column of the title bar that is not empty.
+fn first_ink(gfx: &Gfx) -> usize {
+    let image = gfx.pixels().unwrap();
+    let pixels = image.rgba.as_chunks::<4>().0;
+    let width = image.width as usize;
+    let empty = |x: usize| (0..32).all(|y| pixels[y * width + x] == pixels[0]);
+    (0..width).find(|x| !empty(*x)).unwrap()
+}
+
+#[test]
+fn a_lone_title_glides_to_its_tab_when_the_second_one_opens() {
+    let gfx = gfx();
+    for title in [
+        "moa",
+        "A title that is much too long for the width of one tab",
+    ] {
+        let open_second = |app: &mut App| {
+            app.tabs(2);
+            app.state.tabs[0].title = title.into();
+            app.state.active = 1;
+        };
+        let mut settled = App::new();
+        open_second(&mut settled);
+        assert!(!settled.paint(&gfx, Instant::now()));
+        let end = gfx.pixels().unwrap();
+
+        let mut app = App::new();
+        app.state.tabs[0].title = title.into();
+        let start = Instant::now();
+        app.paint(&gfx, start);
+        let alone = first_ink(&gfx);
+        open_second(&mut app);
+        app.paint(&gfx, start);
+        let mut last = first_ink(&gfx);
+        // The letters in a tab are a little thinner.
+        assert!(last.abs_diff(alone) <= 1, "{title}: {alone} to {last}");
+        for time in (20..200).step_by(20) {
+            assert!(app.paint(&gfx, start + millis(time)));
+            let x = first_ink(&gfx);
+            assert!(x <= last, "{title}: {last} to {x} after {time} ms");
+            last = x;
+        }
+        assert!(!app.paint(&gfx, start + millis(200)));
+        assert!(gfx.pixels().unwrap() == end, "{title}");
+    }
+}
+
 #[test]
 fn the_window_drags_from_the_empty_title_bar_only() {
     let mut app = App::new();

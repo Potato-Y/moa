@@ -17,6 +17,8 @@ const GRIP: f32 = 24.0;
 /// How far an overflowing row of tabs fades out at its ends.
 const FADE: f32 = 12.0;
 const PEEK: f32 = 24.0;
+/// The room before and after the title of a tab.
+const TITLE_ROOM: (f32, f32) = (12.0, 10.0);
 
 pub struct TitleBar {
     pub rect: RectF,
@@ -94,6 +96,40 @@ impl TitleBar {
         }
     }
 
+    /// While the second tab opens, the title of the first one glides from where it stood alone.
+    pub fn glide(&mut self, growing: Option<Growing>, text: &Text, model: &UiModel) {
+        let Some(Growing {
+            index: 1,
+            share,
+            closing: false,
+        }) = growing
+        else {
+            return;
+        };
+        let [first, second] = self.tabs[..] else {
+            return;
+        };
+        let title = self.lone_title(&model.tabs[0].title, text, model);
+        let left = (title.x - TITLE_ROOM.0).max(self.strip.x);
+        let right = (title.right() + TITLE_ROOM.1)
+            .min(self.strip.right())
+            .max(left);
+        let x = left + (first.x - left) * share;
+        let end = right + (first.right() - right) * share;
+        self.tabs[0] = RectF::new(x, first.y, end - x, first.height);
+        self.tabs[1].x = end + second.x - first.right();
+    }
+
+    fn lone_title(&self, title: &str, text: &Text, model: &UiModel) -> RectF {
+        let width = text.width(title, Type::Strong);
+        let center = (self.rect.width - width) / 2.0;
+        let end = self.new_tab.x - 12.0;
+        // Centered in the window, or as near to that as the buttons allow.
+        let x = center.min(end - width).max(12.0);
+        let overhang = model.window.overhang;
+        RectF::new(x, overhang, width.min(end - x), self.rect.height - overhang)
+    }
+
     pub fn hit(&self, x: f32, y: f32) -> Option<Id> {
         if !self.rect.contains(x, y) {
             None
@@ -159,13 +195,7 @@ impl TitleBar {
         };
         let overhang = model.window.overhang;
         if let [only] = model.tabs {
-            let width = canvas.text.width(&only.title, Type::Strong);
-            let center = (self.rect.width - width) / 2.0;
-            let end = self.new_tab.x - 12.0;
-            // Centered in the window, or as near to that as the buttons allow.
-            let x = center.min(end - width).max(12.0);
-            let height = self.rect.height - overhang;
-            let rect = RectF::new(x, overhang, width.min(end - x), height);
+            let rect = self.lone_title(&only.title, canvas.text, model);
             canvas.write(&only.title, Type::Strong, rect, Align::Left, ink)?;
         }
         canvas.clipped(self.strip, |canvas| {
@@ -203,8 +233,8 @@ fn title_type(strong: bool) -> Type {
 }
 
 fn title_rect(tab: RectF, dot: bool, closable: bool) -> RectF {
-    let start = tab.x + if dot { 24.0 } else { 12.0 };
-    let end = tab.right() - if closable { BUTTON } else { 10.0 };
+    let start = tab.x + if dot { 24.0 } else { TITLE_ROOM.0 };
+    let end = tab.right() - if closable { BUTTON } else { TITLE_ROOM.1 };
     RectF::new(start, tab.y, (end - start).max(0.0), tab.height)
 }
 
