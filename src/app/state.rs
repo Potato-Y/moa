@@ -517,6 +517,7 @@ impl State {
         }
         self.tabs.remove(index);
         self.scene.infos.remove(index);
+        self.ui.tab_closed(index);
         let active = self.scene.active;
         if index == active {
             self.show_tab(index.min(self.tabs.len().saturating_sub(1)));

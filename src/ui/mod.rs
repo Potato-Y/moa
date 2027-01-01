@@ -369,10 +369,14 @@ struct Tabs {
     active: usize,
     width: f32,
     scroll: f32,
-    /// The tab people asked to close.
-    asked: Option<usize>,
+    /// The tab that is gone since.
+    closed: Option<usize>,
     /// A tab on its way in or out.
     growing: Option<(usize, bool)>,
+    /// Where each was, also on its way. Empty once a single tab rests.
+    drawn: Vec<RectF>,
+    /// Where the other one of two tabs was when one came or went.
+    from: Option<RectF>,
 }
 
 /// The views of the panel as last drawn, each with its scroll.
@@ -567,6 +571,11 @@ impl Ui {
         {
             shown.leaving = true;
         }
+    }
+
+    /// Call it when a tab goes, because the next frame only shows that there is one less.
+    pub fn tab_closed(&mut self, index: usize) {
+        self.tabs.closed = Some(index);
     }
 
     pub fn set_scroll(&mut self, scrollbar: Scrollbar) {
@@ -765,7 +774,6 @@ impl Ui {
         match (id, button) {
             (Id::CloseTab(index), MouseButton::Left)
             | (Id::Tab(index) | Id::CloseTab(index), MouseButton::Middle) => {
-                self.tabs.asked = Some(index);
                 out.actions.push(UiAction::CloseTab(index));
             }
             (_, button) if button != MouseButton::Left => {}
@@ -1007,6 +1015,7 @@ impl Ui {
             })?;
         }
         bar.paint(&mut canvas, model)?;
+        self.tabs.drawn = bar.lone.map_or(bar.tabs, |(tab, _)| vec![tab]);
         if let Some(layout) = panel {
             let away = (1.0 - open) * (size.width - layout.frame.x + 28.0);
             let key = (Id::Panel, 2 + self.panel.view_index());
@@ -1052,7 +1061,7 @@ impl Ui {
         let count = model.tabs.len();
         let tabs = &mut self.tabs;
         if count != tabs.count {
-            let closed = tabs.asked.take().unwrap_or(tabs.active);
+            let closed = tabs.closed.take().unwrap_or(tabs.active);
             tabs.growing = if tabs.count > 0 && count == tabs.count + 1 {
                 Some((model.active_tab, false))
             } else if count + 1 == tabs.count {
@@ -1060,6 +1069,10 @@ impl Ui {
             } else {
                 None
             };
+            tabs.from = tabs.growing.and_then(|(index, _)| {
+                let other = 1usize.checked_sub(index)?;
+                tabs.drawn.get(other).copied()
+            });
             self.motion.restart(KEY);
         }
         if (count, model.active_tab, self.size.width) != (tabs.count, tabs.active, tabs.width) {
@@ -1070,7 +1083,7 @@ impl Ui {
         }
         let (index, closing) = tabs.growing?;
         // The title of a lone tab has a longer way to go.
-        let far = (count, index, closing) == (2, 1, false);
+        let far = matches!((count, index, closing), (2, 1, false) | (1, _, true));
         let time = if far { 200 } else { 140 };
         let progress = self.motion.value(KEY, 1.0, 0.0, time);
         if progress == 1.0 {
@@ -1081,6 +1094,7 @@ impl Ui {
             index,
             share: if closing { 1.0 - progress } else { progress },
             closing,
+            from: tabs.from,
         })
     }
 
