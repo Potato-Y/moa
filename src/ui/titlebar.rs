@@ -26,6 +26,8 @@ pub struct TitleBar {
     pub strip: RectF,
     /// One per tab, already scrolled. Empty with a single tab, which has only a title.
     pub tabs: Vec<RectF>,
+    /// The last tab on its way to being only a title, and how much of its background is left.
+    pub lone: Option<(RectF, f32)>,
     pub max_scroll: f32,
     pub new_tab: RectF,
     pub more: RectF,
@@ -39,6 +41,8 @@ pub struct Growing {
     pub share: f32,
     /// A closing tab is not in the model any more and leaves only a gap.
     pub closing: bool,
+    /// Where the other one of two tabs was when this one came or went.
+    pub from: Option<RectF>,
 }
 
 pub fn height(model: &UiModel) -> f32 {
@@ -90,34 +94,47 @@ impl TitleBar {
             rect,
             strip,
             tabs,
+            lone: None,
             max_scroll,
             new_tab,
             more,
         }
     }
 
-    /// While the second tab opens, the title of the first one glides from where it stood alone.
+    /// While a second tab opens or closes, the title of the other one glides between its tab and
+    /// where it stands alone.
     pub fn glide(&mut self, growing: Option<Growing>, text: &Text, model: &UiModel) {
         let Some(Growing {
-            index: 1,
+            index,
             share,
-            closing: false,
+            closing,
+            from,
         }) = growing
         else {
             return;
         };
-        let [first, second] = self.tabs[..] else {
-            return;
+        let alone = || {
+            let title = self.lone_title(&model.tabs[0].title, text, model);
+            let width = TITLE_ROOM.0 + title.width + TITLE_ROOM.1;
+            RectF::new(title.x - TITLE_ROOM.0, self.new_tab.y, width, BUTTON)
         };
-        let title = self.lone_title(&model.tabs[0].title, text, model);
-        let left = (title.x - TITLE_ROOM.0).max(self.strip.x);
-        let right = (title.right() + TITLE_ROOM.1)
-            .min(self.strip.right())
-            .max(left);
-        let x = left + (first.x - left) * share;
-        let end = right + (first.right() - right) * share;
-        self.tabs[0] = RectF::new(x, first.y, end - x, first.height);
-        self.tabs[1].x = end + second.x - first.right();
+        let between = |alone: RectF, tab: RectF| {
+            let x = alone.x + (tab.x - alone.x) * share;
+            let end = alone.right() + (tab.right() - alone.right()) * share;
+            RectF::new(x, tab.y, end - x, tab.height)
+        };
+        match (&self.tabs[..], from) {
+            ([], Some(from)) if closing => self.lone = Some((between(alone(), from), share)),
+            (&[first, second], from) if index == 1 && !closing => {
+                let from = from.unwrap_or_else(alone);
+                let left = from.x.max(self.strip.x);
+                let right = from.right().min(self.strip.right()).max(left);
+                let tab = between(RectF::new(left, from.y, right - left, from.height), first);
+                self.tabs[0] = tab;
+                self.tabs[1].x = tab.right() + second.x - first.right();
+            }
+            _ => {}
+        }
     }
 
     fn lone_title(&self, title: &str, text: &Text, model: &UiModel) -> RectF {
@@ -195,8 +212,25 @@ impl TitleBar {
         };
         let overhang = model.window.overhang;
         if let [only] = model.tabs {
-            let rect = self.lone_title(&only.title, canvas.text, model);
-            canvas.write(&only.title, Type::Strong, rect, Align::Left, ink)?;
+            let mut rect = self.lone_title(&only.title, canvas.text, model);
+            if let Some((tab, share)) = self.lone {
+                let before_buttons = RectF {
+                    width: self.new_tab.x - self.strip.x,
+                    ..self.strip
+                };
+                canvas.clipped(before_buttons, |canvas| {
+                    canvas.faded(share, |canvas| {
+                        paint_raised(canvas, tab);
+                        Ok(())
+                    })?;
+                    // The letters are wider than in a tab and may need the room after them.
+                    rect.x = tab.x + TITLE_ROOM.0;
+                    rect.width = rect.width.min(tab.width - TITLE_ROOM.0);
+                    canvas.write(&only.title, Type::Strong, rect, Align::Left, ink)
+                })?;
+            } else {
+                canvas.write(&only.title, Type::Strong, rect, Align::Left, ink)?;
+            }
         }
         canvas.clipped(self.strip, |canvas| {
             for (index, tab) in self.tabs.iter().enumerate() {
@@ -238,6 +272,15 @@ fn title_rect(tab: RectF, dot: bool, closable: bool) -> RectF {
     RectF::new(start, tab.y, (end - start).max(0.0), tab.height)
 }
 
+fn paint_raised(canvas: &mut Canvas, tab: RectF) {
+    let colors = canvas.colors.clone();
+    canvas.lift(tab, 8.0);
+    canvas.fill(tab, 8.0, colors.tab);
+    if colors.outlined {
+        canvas.outline(tab, 8.0, colors.accent, 2.0);
+    }
+}
+
 fn paint_tab(canvas: &mut Canvas, model: &UiModel, index: usize, tab: RectF) -> Result<()> {
     let colors = canvas.colors.clone();
     let info = &model.tabs[index];
@@ -246,11 +289,7 @@ fn paint_tab(canvas: &mut Canvas, model: &UiModel, index: usize, tab: RectF) -> 
         .hovered(Id::Tab(index), 0)
         .max(canvas.hovered(Id::CloseTab(index), 0));
     if active {
-        canvas.lift(tab, 8.0);
-        canvas.fill(tab, 8.0, colors.tab);
-        if colors.outlined {
-            canvas.outline(tab, 8.0, colors.accent, 2.0);
-        }
+        paint_raised(canvas, tab);
     } else if hover > 0.0 {
         canvas.fill(tab, 8.0, colors.bar.mix(colors.bar_hover, hover));
     }

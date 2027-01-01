@@ -930,6 +930,143 @@ fn a_lone_title_glides_to_its_tab_when_the_second_one_opens() {
     }
 }
 
+/// The first and the last column with letters, left of the buttons in the title bar.
+fn letters(gfx: &Gfx, app: &App) -> (usize, usize) {
+    let image = gfx.pixels().unwrap();
+    let pixels = image.rgba.as_chunks::<4>().0;
+    let width = image.width as usize;
+    let lit = |x: &usize| (0..32).any(|y| pixels[y * width + x][0] > 120);
+    let mut columns = (0..app.bar().new_tab.x as usize).filter(lit);
+    let first = columns.next().unwrap();
+    (first, columns.next_back().unwrap())
+}
+
+/// Two tabs at rest, of which the one with this title stays and is active.
+fn before_closing(gfx: &Gfx, title: &str, closed: usize, now: Instant) -> App {
+    let mut app = App::new();
+    app.state.reduce_motion = true;
+    app.tabs(2);
+    app.state.active = 1 - closed;
+    app.state.tabs[1 - closed].title = title.into();
+    app.state.tabs[closed].title.clear();
+    app.paint(gfx, now);
+    app.state.reduce_motion = false;
+    app
+}
+
+fn close_tab(app: &mut App, closed: usize) {
+    app.state.tabs.remove(closed);
+    app.state.active = 0;
+    app.ui.tab_closed(closed);
+}
+
+#[test]
+fn a_tab_glides_to_its_lone_title_when_the_other_one_closes() {
+    // Only the title bar, because reading whole pictures takes long.
+    let gfx = Gfx::offscreen(SIZE.width as u32, 32).unwrap();
+    let long = "A title that is much too long for the width of one tab";
+    // Fits in a tab, but only just.
+    let mut full = String::new();
+    while Text::new().unwrap().width(&full, draw::Type::Strong) < 203.0 {
+        full.push('i');
+    }
+    for title in ["moa", &full, long, &long.repeat(4)] {
+        let mut alone = App::new();
+        alone.state.tabs[0].title = title.into();
+        let start = Instant::now();
+        alone.paint(&gfx, start);
+        let end = gfx.pixels().unwrap();
+        let goal = letters(&gfx, &alone);
+        for closed in [0, 1] {
+            let case = format!("{title}, without tab {closed}");
+            let mut app = before_closing(&gfx, title, closed, start);
+            let tab = app.bar().tabs[1 - closed];
+            let old = letters(&gfx, &app);
+            // The color of a row above the letters.
+            let row = |x: usize| {
+                let image = gfx.pixels().unwrap();
+                let at = (5 * image.width as usize + x) * 4;
+                image.rgba[at..at + 3].to_vec()
+            };
+            let edges = [tab.x as usize + 8, tab.right() as usize - 9];
+            let (bar, raised) = (row(0), row(edges[0]));
+            assert_ne!(bar, raised);
+
+            close_tab(&mut app, closed);
+            assert!(app.paint(&gfx, start));
+            assert_eq!(edges.map(row), [raised.clone(), raised], "{case}");
+            let outside = [tab.x as usize - 1, tab.right() as usize];
+            assert_eq!(outside.map(row), [bar.clone(), bar.clone()], "{case}");
+            let first = letters(&gfx, &app);
+            // The letters in a tab are a little thinner.
+            assert!(first.0.abs_diff(old.0) <= 1, "{case}: {old:?} to {first:?}");
+            let (x, y) = tab.center();
+            assert!(app.ui.caption_at(x, y, &app.state.model()), "{case}");
+
+            let mut last = first;
+            let mut weight = u32::MAX;
+            for time in (20..200).step_by(20) {
+                assert!(app.paint(&gfx, start + millis(time)), "{case}");
+                let now = letters(&gfx, &app);
+                let step = format!("{case}: {last:?} to {now:?} after {time} ms");
+                let onward = |from: usize, to: usize, goal: usize| {
+                    (from.min(goal)..=from.max(goal)).contains(&to)
+                };
+                assert!(onward(last.0, now.0, goal.0), "{step}");
+                if title == "moa" || title == full {
+                    let width = |(first, last): (usize, usize)| last - first;
+                    assert!(width(now).abs_diff(width(goal)) <= 1, "{step}");
+                }
+                // Just before the title, where its background is.
+                let color = row(now.0 - 4);
+                let pairs = color.iter().zip(&bar);
+                let left: u32 = pairs.map(|(a, b)| u32::from(a.abs_diff(*b))).sum();
+                assert!(left <= weight, "{step}");
+                if time == 20 {
+                    assert!(left > 0 && now.0 != first.0 && now.0 != goal.0, "{step}");
+                }
+                (last, weight) = (now, left);
+            }
+            assert!(weight <= 3, "{case}: {weight}");
+            assert!(last.0.abs_diff(goal.0) <= 1, "{case}");
+            assert!(!app.paint(&gfx, start + millis(200)), "{case}");
+            assert!(gfx.pixels().unwrap() == end, "{case}");
+
+            let mut still = before_closing(&gfx, title, closed, start);
+            still.state.reduce_motion = true;
+            close_tab(&mut still, closed);
+            assert!(!still.paint(&gfx, start), "{case}");
+            assert!(gfx.pixels().unwrap() == end, "{case}");
+        }
+    }
+}
+
+#[test]
+fn a_second_tab_can_close_and_open_again_on_its_way() {
+    let gfx = gfx();
+    let mut app = App::new();
+    let mut now = Instant::now();
+    app.paint(&gfx, now);
+    let rest = letters(&gfx, &app).0;
+    for opens in [true, false, true, false] {
+        let before = letters(&gfx, &app).0;
+        if opens {
+            app.tabs(2);
+            app.state.active = 1;
+        } else {
+            close_tab(&mut app, 1);
+        }
+        app.paint(&gfx, now);
+        let after = letters(&gfx, &app).0;
+        assert!(after.abs_diff(before) <= 1, "{before} to {after}");
+        now += millis(40);
+        assert!(app.paint(&gfx, now));
+        let later = letters(&gfx, &app).0;
+        assert!(if opens { later < after } else { later > after });
+        assert!(later < rest);
+    }
+}
+
 #[test]
 fn the_window_drags_from_the_empty_title_bar_only() {
     let mut app = App::new();
